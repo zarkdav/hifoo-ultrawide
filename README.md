@@ -2,6 +2,10 @@
 
 An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from a custom HiFoo layout for a 57-inch ultrawide display. It combines a large volume dial and brushed-metal controls with a DPI-aware interface, a music library, album artwork, playback queue, track information, lyrics, biography and modern audio visualizations.
 
+![HiFoo-Ultrawide with stereo spectrum, playlist and album artwork](docs/screenshot.png)
+
+*Screenshot of the running theme using generated demo audio and original demo album artwork.*
+
 ## Features
 
 - Responsive interface with full-size, folded and mini-player modes.
