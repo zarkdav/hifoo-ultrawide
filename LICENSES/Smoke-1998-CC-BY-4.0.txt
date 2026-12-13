@@ -1,0 +1,16 @@
+Smoke 1998 by HiFoo-Ultrawide contributors
+Copyright (c) 2026 HiFoo-Ultrawide contributors
+
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
+SPDX-License-Identifier: CC-BY-4.0
+https://creativecommons.org/licenses/by/4.0/
+https://creativecommons.org/licenses/by/4.0/legalcode
+
+When sharing or adapting this preset, credit the contributors, identify the
+license, and indicate modifications as required by CC BY 4.0.
+
+Suggested attribution:
+"Smoke 1998" by HiFoo-Ultrawide contributors, licensed under CC BY 4.0.
+
+This license applies only to the original Smoke 1998 preset. Third-party
+presets, images and other resources retain their respective terms.

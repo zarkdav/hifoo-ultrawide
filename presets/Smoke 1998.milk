@@ -1,0 +1,91 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+fRating=5.000000
+fGammaAdj=1.000000
+fDecay=0.970000
+fVideoEchoAlpha=0.000000
+nWaveMode=2
+fWaveAlpha=0.150000
+fWaveScale=0.850000
+fWaveSmoothing=0.750000
+bAdditiveWaves=0
+bWaveDots=0
+bTexWrap=0
+bDarkenCenter=0
+bMotionVectorsOn=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+zoom=1.000000
+rot=0.000000
+cx=0.500000
+cy=0.500000
+dx=0.000000
+dy=0.000000
+warp=0.000000
+sx=1.000000
+sy=1.000000
+ob_size=0.000000
+ib_size=0.000000
+wave_r=0.18
+wave_g=0.43
+wave_b=0.72
+wave_x=0.50
+wave_y=0.50
+per_frame_1=q1=min(2.5,max(0,bass_att)); q2=min(2.5,max(0,mid_att)); q3=min(2.5,max(0,treb_att));
+per_frame_2=q4=time; wave_a=0.06+0.15*min(1,q3); wave_scale=0.50+0.30*min(1,q1);
+per_frame_3=wave_r=0.16+0.12*sin(time*0.16); wave_g=0.40+0.10*sin(time*0.12+1); wave_b=0.70+0.12*sin(time*0.11+2);
+per_frame_4=wave_x=0.5+0.08*sin(time*0.29); wave_y=0.5+0.12*sin(time*0.52);
+warp_1=`shader_body
+warp_2=`{
+warp_3=`    // Smoke 1998: aspect-correct advection, two irregular smoke sources.
+warp_4=`    float2 scale = aspect.xy/max(0.01,min(aspect.x,aspect.y));
+warp_5=`    float2 p = (uv_orig-0.5)*scale;
+warp_6=`    float dt = clamp(1.0/max(fps,20.0),0.004,0.05);
+warp_7=`    float t = max(time,q4);
+warp_8=`    float bassEnergy = saturate(max(bass_att,q1)*0.45);
+warp_9=`    float midEnergy = saturate(max(mid_att,q2)*0.45);
+warp_10=`    float trebleEnergy = saturate(max(treb_att,q3)*0.45);
+warp_11=`    float swirl = 2.6*p.x+1.4*sin(4.0*p.y+0.82*t)+0.65*sin(6.7*p.x-0.51*t);
+warp_12=`    float2 flow = float2(0.48*sin(swirl)+0.24*sin(12.0*p.y-3.1*p.x+0.71*t),
+warp_13=`                         -0.38+0.63*cos(swirl)+0.27*cos(9.0*p.x+4.5*p.y-0.67*t));
+warp_14=`    flow *= (0.27+0.53*bassEnergy);
+warp_15=`    float2 prevUV = uv_orig-flow*dt/scale;
+warp_16=`    float3 history=tex2D(sampler_fc_main,saturate(prevUV)).rgb;
+warp_17=`    float edge=smoothstep(0.0,0.025,min(min(prevUV.x,1.0-prevUV.x),min(prevUV.y,1.0-prevUV.y)));
+warp_18=`    history *= exp(-dt*1.4)*edge;
+warp_19=`    float ridge = 0.13*sin(2.4*p.x+0.88*t)+0.12*sin(5.3*p.x-0.53*t)+0.045*sin(13.7*p.x+0.92*t);
+warp_20=`    float ridge2 = -0.12+0.15*sin(3.6*p.x-0.72*t)+0.08*cos(8.9*p.x+0.43*t);
+warp_21=`    float dist1=abs(p.y-ridge),dist2=abs(p.y-ridge2);
+warp_22=`    float width=0.045+0.12*midEnergy;
+warp_23=`    float cloud = exp(-dist1*dist1/(width*width))+0.58*exp(-dist2*dist2/(width*width*0.8));
+warp_24=`    float core = exp(-dist1*dist1/(0.00018+0.0011*trebleEnergy));
+warp_25=`    float folds=0.28+0.72*pow(0.5+0.5*sin(5.1*p.x+1.4*sin(8.0*p.y+0.62*t)-0.75*t),2.0);
+warp_26=`    float3 cold=float3(0.08,0.39,0.72), hot=float3(0.67,0.19,0.38);
+warp_27=`    float3 hue=lerp(cold,hot,0.5+0.5*sin(0.19*t+0.54*p.x));
+warp_28=`    float emission=folds*(cloud*(0.12+0.34*bassEnergy)+core*(0.06+0.21*trebleEnergy));
+warp_29=`    ret=min(0.86,history+hue*emission*dt*3.4);
+warp_30=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`    float2 scale=aspect.xy/max(0.01,min(aspect.x,aspect.y));
+comp_4=`    float2 p=(uv-0.5)*scale;
+comp_5=`    float t=max(time,q4);
+comp_6=`    float bassEnergy=saturate(max(bass_att,q1)*0.45);
+comp_7=`    float midEnergy=saturate(max(mid_att,q2)*0.45);
+comp_8=`    float trebleEnergy=saturate(max(treb_att,q3)*0.45);
+comp_9=`    float bend=0.14*sin(2.7*p.x+0.91*t)+0.10*sin(6.2*p.x-0.64*t)+0.035*sin(16.0*p.x+0.92*t);
+comp_10=`    float dist=abs(p.y-bend);
+comp_11=`    float width=0.06+0.08*midEnergy;
+comp_12=`    float mist=exp(-dist*dist/(width*width));
+comp_13=`    float filament=exp(-dist*dist/(0.00013+0.0005*trebleEnergy));
+comp_14=`    float modulation=0.40+0.60*pow(0.5+0.5*sin(4.2*p.x-0.88*t+sin(11.1*p.y+0.72*t)),2.0);
+comp_15=`    float3 hue=lerp(float3(0.06,0.38,0.65),float3(0.50,0.17,0.44),0.5+0.5*sin(t*0.2+p.x*0.53));
+comp_16=`    float3 history=pow(max(tex2D(sampler_fc_main,uv).rgb-0.005,0.0),0.92);
+comp_17=`    float3 living=hue*modulation*(mist*(0.10+0.2*bassEnergy)+filament*(0.08+0.16*trebleEnergy));
+comp_18=`    ret=saturate(history*1.08+living);
+comp_19=`}
