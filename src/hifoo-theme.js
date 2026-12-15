@@ -7,11 +7,41 @@ include(fb.ProfilePath + 'hifoo-ultrawide\\localization.js');
 const COVER=0, TRACK_INFO=1, BIOGRAPHY=2, LYRICS=3, LIBRARY=4, PLAYLISTS=5, QUEUE=6;
 const tabs = [tr("Cover"),tr("Track info"),'Bio',tr("Lyrics"),tr("Library"),tr("Playlists"),tr("Queue")];
 const spectrumPath = fb.ProfilePath + 'hifoo-ultrawide\\';
-const spectrumFrame = spectrumPath + 'spectrum-levels.txt';
+// Audio telemetry is transient, not part of the portable profile. Keeping it
+// on the local system drive avoids high-frequency I/O on mapped/network disks.
+function localMeterDirectory() {
+    try {
+        const folder=new ActiveXObject('WScript.Shell').ExpandEnvironmentStrings('%TEMP%')+'\\HiFoo-Ultrawide-'+window.ID;
+        const fs=new ActiveXObject('Scripting.FileSystemObject');
+        if(!fs.FolderExists(folder))fs.CreateFolder(folder);return folder+'\\';
+    }catch(error){return spectrumPath;}
+}
+const meterPath=localMeterDirectory();
+const startupTimings=[],startupStarted=Date.now();
+let firstLibraryReport=true;
+function startupTiming(label,started) {if(startupTimings.length<24)startupTimings.push(label+': '+(Date.now()-started)+' ms');}
+function reportStartup() {
+    try {utils.WriteTextFile(spectrumPath+'hifoo-startup-performance.txt',startupTimings.join('\r\n')+'\r\nMeter transport: in-memory loopback IPC (local descriptor; legacy files only on fallback)');}catch(error){}
+}
+const spectrumFrame = meterPath + 'spectrum-levels.txt';
 const spectrumBands = 48;
 const waterfallColumns=128;
-const stereoPath=spectrumPath+'stereo-rms-'+window.ID+'.txt';
+const stereoPath=meterPath+'stereo-rms-'+window.ID+'.txt';
 const fastPeakPath=stereoPath+'.peak';
+const meterEndpoint=meterPath+'meter-endpoint.txt';
+const meterIpc={url:'',request:null,pending:false,sent:0,nextDiscovery:0,started:0,lastGood:0,frame:null,peaks:null,fallback:false,pollTimer:0,trace:[],lastProblem:''};
+const playbackPerf={reads:0,readTotal:0,readMax:0,paints:0,paintTotal:0,paintMax:0,reported:false};
+function reportPlaybackPerf() {
+    if(playbackPerf.reported||playbackPerf.reads<100||playbackPerf.paints<60)return;
+    playbackPerf.reported=true;
+    const p=playbackPerf;
+    try {utils.WriteTextFile(spectrumPath+'hifoo-playback-performance.txt',[
+        (meterIpc.fallback?'Legacy meter file reads (100)':'IPC response observation (100)')+': mean '+(p.readTotal/p.reads).toFixed(2)+' ms, max '+p.readMax+' ms',
+        'UI paint calls (60): mean '+(p.paintTotal/p.paints).toFixed(2)+' ms, max '+p.paintMax+' ms',
+        'Transport: '+(meterIpc.fallback?'legacy temporary files':'memory over 127.0.0.1'),
+        'Visualization mode: '+visualNames[visualMode]
+    ].join('\r\n'));}catch(error){}
+}
 let stereoFrame=null, stereoLastRead=0, stereoSequence=null;
 const emptySpectrum = Array(spectrumBands).fill(0);
 const emptyMeter = [0,0];
@@ -31,7 +61,7 @@ function cycleVisual(step) {
 }
 const startedVisuals = new Set();
 
-function frameFile(title) { return spectrumPath + title.replace(/ /g,'-') + '-values.txt'; }
+function frameFile(title) { return meterPath + title.replace(/ /g,'-') + '-values.txt'; }
 function dockVisual(title, file, initial) {
     if (startedVisuals.has(title)) return;
     startedVisuals.add(title);
@@ -42,7 +72,7 @@ function dockVisual(title, file, initial) {
 }
 function layoutVisuals() {
     if (!spectrumRequested || miniPlayer) return;
-    if (visualMode === 3) dockVisual('Peak Meter',frameFile('Peak Meter'),emptyMeter);
+    if (visualMode === 3 && meterIpc.fallback) dockVisual('Peak Meter',frameFile('Peak Meter'),emptyMeter);
 }
 function chooseVisual(event) {
     const menu = window.CreatePopupMenu();
@@ -59,25 +89,94 @@ function setVisualMode(index) {
 }
 
 function layoutSpectrum() {
-    if (spectrumRequested || width < 300 || height < 220) return;
+    if (spectrumRequested || width < 300 || height < 220 || !fb.IsPlaying) return;
     spectrumRequested = true;
     try {
         if (!shell) shell=new ActiveXObject('WScript.Shell');
-        utils.WriteTextFile(stereoPath,'');
-        shell.Run('"'+spectrumPath+'StereoAnalyzer-Rms.exe" '+window.ID+' "'+stereoPath+'"',0,false);
-    } catch (error) {}
-    setTimeout(() => {
-        dockVisual('Spectrum',spectrumFrame,emptySpectrum);
-        layoutVisuals();
-    }, 350);
+        shell.Run('"'+spectrumPath+'StereoAnalyzer-Rms.exe" '+window.ID+' "'+meterEndpoint+'" --ipc',0,false);
+        meterTrace('Started native IPC helper');
+    } catch (error) {meterTrace('Launch failed: '+error);}
+    meterIpc.started=Date.now();
 }
 
+function meterTrace(message) {if(message!==meterIpc.lastProblem&&meterIpc.trace.length<30){meterIpc.trace.push(message);meterIpc.lastProblem=message;}}
+function recordMeterObservation(elapsed) {
+    if(playbackPerf.reads>=100)return;
+    playbackPerf.reads++;playbackPerf.readTotal+=elapsed;playbackPerf.readMax=Math.max(playbackPerf.readMax,elapsed);reportPlaybackPerf();
+}
+function resetMeterRequest() {
+    if(meterIpc.request && meterIpc.pending)try{meterIpc.request.abort();}catch(error){}
+    meterIpc.pending=false;meterIpc.request=null;
+}
+function startLegacyMeters() {
+    if(meterIpc.fallback)return;
+    meterIpc.fallback=true;
+    if(meterIpc.pollTimer){clearInterval(meterIpc.pollTimer);meterIpc.pollTimer=0;}
+    resetMeterRequest();
+    console.log('HiFoo: local meter IPC unavailable; using compatibility file transport.');
+    try{utils.WriteTextFile(spectrumPath+'hifoo-meter-ipc-diagnostic.txt',meterIpc.trace.join('\r\n'));}catch(error){}
+    try {
+        if(!shell)shell=new ActiveXObject('WScript.Shell');
+        utils.WriteTextFile(stereoPath,'');
+        shell.Run('"'+spectrumPath+'StereoAnalyzer-Rms.exe" '+window.ID+' "'+stereoPath+'"',0,false);
+    }catch(error){}
+    dockVisual('Spectrum',spectrumFrame,emptySpectrum);layoutVisuals();
+}
+function decodeMeterFrame(text) {
+    const data=String(text).trim().split(',').map(Number);
+    if(data.length!==583||!data.every(n=>Number.isInteger(n)&&n>=0&&n<=0xffffffff)||
+       !data.slice(0,96).every(n=>n<=12)||!data.slice(96,576).every(n=>n<=10000)||
+       !data.slice(576,578).every(n=>n<=100)||!data.slice(579).every(n=>n<=1000))return null;
+    return {frame:data.slice(0,579),peaks:data.slice(579)};
+}
+function pollMeterIpc(now) {
+    if(!spectrumRequested||meterIpc.fallback)return;
+    const ipc=meterIpc;
+    if(ipc.pending) {
+        try {
+            ipc.request.waitForResponse(0); // nonblocking COM completion pump
+            if(ipc.request.readyState===4) {
+                ipc.pending=false;
+                const packet=ipc.request.status===200?decodeMeterFrame(ipc.request.responseText):null;
+                if(packet) {ipc.frame=packet.frame;ipc.peaks=packet.peaks;ipc.lastGood=now;recordMeterObservation(now-ipc.sent);}
+                else {meterTrace('Response status '+ipc.request.status+' or invalid packet');ipc.url='';resetMeterRequest();}
+            } else if(now-ipc.sent>750) {meterTrace('IPC response timeout');ipc.url='';resetMeterRequest();}
+        }catch(error){meterTrace('IPC receive: '+error);ipc.url='';resetMeterRequest();}
+    }
+    if(now-Math.max(ipc.started,ipc.lastGood)>8000) {startLegacyMeters();return;}
+    if(!ipc.url && now>=ipc.nextDiscovery) {
+        ipc.nextDiscovery=now+250;
+        try {
+            // This descriptor is read only during discovery/reconnection, never per frame.
+            const m=/^(\d{1,5}),([0-9a-f]{32})$/.exec(utils.ReadTextFile(meterEndpoint).trim());
+            const port=m?Number(m[1]):0;
+            if(port>=1024&&port<=65535){ipc.url='http://127.0.0.1:'+port+'/'+m[2]+'/frame';meterTrace('Discovered local IPC endpoint');}
+            else meterTrace('Invalid endpoint descriptor');
+        }catch(error){meterTrace('Endpoint discovery: '+error);}
+    }
+    if(!ipc.url||ipc.pending||now-ipc.sent<15)return;
+    try {
+        if(!ipc.request) {
+            ipc.request=new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
+            ipc.request.setProxy(1,'','');ipc.request.setTimeouts(250,250,250,250);
+        }
+        ipc.request.open('GET',ipc.url,true);
+        ipc.request.setRequestHeader('Cache-Control','no-cache');
+        ipc.sent=now;ipc.pending=true;ipc.request.send();
+    }catch(error){meterTrace('IPC send: '+error);ipc.url='';resetMeterRequest();}
+}
+function liveMeterPacket(now) {
+    return meterIpc.lastGood && now-meterIpc.lastGood<=700;
+}
 function readFrame(file, size, largest, fallback) {
+    const measure=playbackPerf.reads<100,started=measure?Date.now():0;
     try {
         const values = utils.ReadTextFile(file).trim().split(',').map(Number);
         return values.length === size && values.every(n => Number.isInteger(n) && n >= 0 && n <= largest) ? values : fallback;
     } catch (error) {
         return fallback;
+    } finally {
+        if(measure)recordMeterObservation(Date.now()-started);
     }
 }
 function updateStereoFrame(candidate,now) {
@@ -99,24 +198,30 @@ function syncPeakMeter() {
     if (peakMeterTimer) return;
     peakMeterTimer=setInterval(()=>{
         if (miniPlayer) return;
-        const frame=readFrame(fastPeakPath,4,1000,null);
+        const now=Date.now();
+        const frame=meterIpc.fallback?readFrame(fastPeakPath,4,1000,null):liveMeterPacket(now)?meterIpc.peaks:null;
         if (frame) {
             peakLevels=frame.slice(0,2).map(level=>level/10);
             heldPeaks=frame.slice(2).map(level=>level/10);
-        } else {
+        } else if(meterIpc.fallback) {
             peakLevels=readFrame(frameFile('Peak Meter'),2,100,peakLevels);
-            updateHeldPeaks(Date.now());
-        }
+            updateHeldPeaks(now);
+        } else {peakLevels=emptyMeter;heldPeaks=emptyMeter;}
         window.RepaintRect(px(24),px(topHeight+42),Math.max(0,width-px(495)),px(76));
     },16);
 }
 function startSpectrum() {
     syncPeakMeter();
     if (spectrumTimer || !spectrumRequested) return;
+    if(!meterIpc.fallback){
+        meterIpc.started=Date.now();meterIpc.lastGood=0;resetMeterRequest();
+        if(!meterIpc.pollTimer)meterIpc.pollTimer=setInterval(()=>pollMeterIpc(Date.now()),8);
+    }
     spectrumTimer = setInterval(() => {
-        const stereo=readFrame(stereoPath,579,0xffffffff,null);
-        updateStereoFrame(stereo,Date.now());
-        spectrumLevels=stereoFrame?stereoFrame.slice(0,96):readFrame(spectrumFrame,spectrumBands,12,emptySpectrum);
+        const now=Date.now();
+        const stereo=meterIpc.fallback?readFrame(stereoPath,579,0xffffffff,null):liveMeterPacket(now)?meterIpc.frame:null;
+        updateStereoFrame(stereo,now);
+        spectrumLevels=stereoFrame?stereoFrame.slice(0,96):meterIpc.fallback?readFrame(spectrumFrame,spectrumBands,12,emptySpectrum):emptySpectrum;
         vuLevels=stereoFrame?stereoFrame.slice(576,578):emptyMeter;
         if (visualMode === 1) {
             waterfall.push(spectrumLevels);
@@ -133,6 +238,8 @@ function stopSpectrum() {
     peakMeterTimer=0;
     if (spectrumTimer) clearInterval(spectrumTimer);
     spectrumTimer = 0;
+    if(meterIpc.pollTimer){clearInterval(meterIpc.pollTimer);meterIpc.pollTimer=0;}
+    resetMeterRequest();
     spectrumLevels=stereoFrame?Array(2*spectrumBands).fill(0):emptySpectrum;
     vuLevels = peakLevels = emptyMeter;
     heldPeaks=[0,0]; peakUntil=[0,0]; peakTick=0;
@@ -361,11 +468,16 @@ function loadPlaylist() {
     window.Repaint();
 }
 function loadLibrary() {
-    const all=fb.GetLibraryItems();
-    all.OrderByFormat(format(libraryArtistSort),1);
-    indexLibraryTree(all);
-    refreshLibraryMatches();
-    applyFilter();
+    const profileThis=firstLibraryReport;
+    firstLibraryReport=false;
+    let started=Date.now();const all=fb.GetLibraryItems();
+    if(profileThis)startupTiming('Library handles ('+all.Count+')',started);
+    started=Date.now();
+    indexLibraryTree(all,maxBatchMs=>{
+        if(profileThis){startupTiming('Library indexing and sorting (elapsed, yields to UI)',started);startupTimings.push('Longest metadata batch: '+maxBatchMs+' ms');}
+        const treeStarted=Date.now();refreshLibraryMatches();applyFilter();
+        if(profileThis){startupTiming('Library tree queries and grouping',treeStarted);reportStartup();}
+    });
 }
 function applyFilter() {
     rebuildLibraryTree();
@@ -781,6 +893,13 @@ function drawLyrics(gr,x,y,w,h) {
     drawPaneScrollbar(gr,'scrollLyrics',x,y,w,h,lines.length,shown,lyricsOffset,v=>{lyricsOffset=v;});
 }
 function on_paint(gr) {
+    if(!spectrumTimer||playbackPerf.paints>=60){renderPanel(gr);return;}
+    const started=Date.now();
+    try {renderPanel(gr);} finally {
+        const elapsed=Date.now()-started;playbackPerf.paints++;playbackPerf.paintTotal+=elapsed;playbackPerf.paintMax=Math.max(playbackPerf.paintMax,elapsed);reportPlaybackPerf();
+    }
+}
+function renderPanel(gr) {
     playingBadge=null;
     vuMeterBounds=null;
     areas = [];
@@ -976,13 +1095,25 @@ function on_key_down(key) {
     }
     if (searching && key === 8) { filter = filter.slice(0, -1); applyFilter(); return; }
     if (searching && key === 27) { filter = ''; searching = false; applyFilter(); return; }
+    if (!searching && !lastMouseRight && key===46) {removeCurrentTrack();return;}
     if (!searching && key === 32) fb.PlayOrPause();
 }
-function on_drag_over(action, x, y) { action.Effect = contains(trackPane, x, y) ? 1 : 0; }
+function externalDropTarget(x,y) {
+    if(rightTab===PLAYLISTS && contains(rightPane,x,y)) {
+        const row=areas.find(a=>/^playlistRow\d+$/.test(a.id)&&contains(a,x,y));
+        if(row){const index=Number(row.id.slice(11));return canAddToPlaylist(index)?index:-2;}
+    }
+    if(!contains(trackPane,x,y))return -2;
+    const index=plman.ActivePlaylist;
+    return index<0?-1:canAddToPlaylist(index)?index:-2;
+}
+function on_drag_enter(action,x,y){on_drag_over(action,x,y);}
+function on_drag_over(action,x,y){action.Effect=externalDropTarget(x,y)>=-1?1:0;}
 function on_drag_drop(action, x, y) {
-    if (!contains(trackPane, x, y)) { action.Effect = 0; return; }
-    if (plman.ActivePlaylist < 0) plman.ActivePlaylist = plman.CreatePlaylist(0, tr("Playlist"));
-    action.Playlist = plman.ActivePlaylist;
+    let index=externalDropTarget(x,y);
+    if(index===-2){action.Effect=0;return;}
+    if(index===-1)index=plman.ActivePlaylist=plman.CreatePlaylist(0,tr('Playlist'));
+    action.Playlist=index;
     action.Base = plman.PlaylistItemCount(action.Playlist);
     action.ToSelect = true;
     action.Effect = 1;
@@ -992,9 +1123,13 @@ function on_playlist_switch() { followPlayingPending=true; picked=null; selected
 function on_playback_queue_changed() { window.Repaint(); }
 function on_playback_order_changed() { window.Repaint(); }
 function on_metadb_changed() { playbackClockRange=null; lyricsLayout=null; trackInfoLayout=null; historicalReviews.clear(); window.Repaint(); }
-function on_playlist_items_added() { playbackClockRange=null; loadPlaylist(); }
-function on_playlist_items_removed() { playbackClockRange=null; loadPlaylist(); }
-function on_playlist_items_reordered() { playbackClockRange=null; loadPlaylist(); }
+function playlistItemsChanged(index) {
+    playbackClockRange=null;
+    if(index===plman.ActivePlaylist)loadPlaylist();else window.Repaint();
+}
+function on_playlist_items_added(index) {playlistItemsChanged(index);}
+function on_playlist_items_removed(index) {playlistItemsChanged(index);}
+function on_playlist_items_reordered(index) {playlistItemsChanged(index);}
 function on_item_focus_change() { window.Repaint(); }
 let libraryTimer = 0;
 function refreshLibrary() {
@@ -1004,9 +1139,9 @@ function refreshLibrary() {
 function on_library_items_added() { refreshLibrary(); }
 function on_library_items_removed() { refreshLibrary(); }
 function on_library_items_changed() { refreshLibrary(); }
-function on_playback_new_track(handle) { followPlayingPending=true; clearLoop(); startSpectrum(); if (preferPlaying || !picked) updateDetails(handle); rebuildLibraryTree(); }
+function on_playback_new_track(handle) { followPlayingPending=true; clearLoop(); layoutSpectrum(); startSpectrum(); if (preferPlaying || !picked) updateDetails(handle); rebuildLibraryTree(); }
 function on_playback_stop() { clearLoop(); stopSpectrum(); rebuildLibraryTree(); window.Repaint(); }
-function on_playback_pause(paused) { if (paused) stopSpectrum(); else startSpectrum(); window.Repaint(); }
+function on_playback_pause(paused) { if (paused) stopSpectrum(); else {layoutSpectrum();startSpectrum();} window.Repaint(); }
 function on_playback_dynamic_info() { window.Repaint(); }
 function on_playback_dynamic_info_track() { window.Repaint(); }
 function on_playback_time() { window.Repaint(); }
@@ -1016,7 +1151,9 @@ include(spectrumPath+'hifoo-controls.js');
 include(spectrumPath+'hifoo-milkdrop.js');
 include(spectrumPath+'library-tree.js');
 include(spectrumPath+'brainz.js');
-loadPlaylist();
+let startupStage=Date.now();releaseLegacyLibraryLock();startupTiming('Legacy Library lock migration',startupStage);
+startupStage=Date.now();loadPlaylist();startupTiming('Initial playlist ('+(playlist?playlist.Count:0)+')',startupStage);
+startupTiming('Initial script and playlist setup',startupStarted);reportStartup();
 refreshLibrary();
 on_size();
 watchLoop();

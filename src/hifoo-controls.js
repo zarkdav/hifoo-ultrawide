@@ -138,8 +138,14 @@ function showTrackMenu(x,y,item) {
     searchFields.forEach(([label,,expression],i)=>search.AppendMenuItem(value(picked,expression)?0:1,20+i,tr(label)));
     search.AppendTo(menu,0,tr('Search for the same'));
     menu.AppendMenuItem(0,5,tr('Refresh list'));
-    const canRemove=available && !(plman.GetPlaylistLockedActions(index) || []).includes('RemoveItems');
-    menu.AppendMenuItem(canRemove?0:1,6,tr('Remove track from playlist'));
+    const canRemove=available && !isLibraryPlaylist(index) && !(plman.GetPlaylistLockedActions(index) || []).includes('RemoveItems');
+    menu.AppendMenuItem(canRemove?0:1,6,tr('Remove track from playlist')+'\tDel');
+    const addMenu=window.CreatePopupMenu(), destinations=[];
+    addMenu.AppendMenuItem(0,7,tr('New playlist from selection'));
+    for(let i=0;i<plman.PlaylistCount;i++) if(i!==index && canAddToPlaylist(i)) {
+        destinations.push(i);addMenu.AppendMenuItem(0,10000+destinations.length-1,playlistLabel(i));
+    }
+    addMenu.AppendTo(menu,0,tr('Add to playlist'));
     const playlistMenu=window.CreatePopupMenu(), actions=playlistActions(index), playlistBase=40;
     appendPlaylistActions(playlistMenu,actions,playlistBase);
     playlistMenu.AppendTo(menu,0,tr('Playlist'));
@@ -154,10 +160,13 @@ function showTrackMenu(x,y,item) {
     else if (id===3) { plman.RemoveItemFromPlaybackQueue(queue); window.Repaint(); }
     else if (id===4) chooseTab(TRACK_INFO);
     else if (id===5) loadPlaylist();
-    else if (id===6 && canRemove) {
-        plman.UndoBackup(index);
-        plman.RemovePlaylistSelection(index);
+    else if (id===6 && canRemove) removeCurrentTrack(index);
+    else if (id===7) {
+        const target=plman.CreatePlaylist(plman.PlaylistCount,tr('New Playlist'));
+        copyTrackToPlaylist(index,item,target);chooseTab(PLAYLISTS);plman.ActivePlaylist=target;
+        panelOffset=target;editPlaylistName(target,plman.GetPlaylistName(target));
     }
+    else if(id>=10000 && id<10000+destinations.length) copyTrackToPlaylist(index,item,destinations[id-10000]);
     else if (id>=playlistBase && id<playlistBase+actions.length) actions[id-playlistBase].run();
     else if (id>=10 && id<10+orders.length && available) plman.SortByFormatV2(index,orders[id-10][1],1);
     else if (id>=20 && id<20+searchFields.length) {
@@ -473,6 +482,21 @@ function isLibraryPlaylist(index) {
     return index>=0 && index===librarySelectionIndex();
 }
 
+function canAddToPlaylist(index) {
+    return index>=0 && index<plman.PlaylistCount && !isLibraryPlaylist(index) && !plman.IsAutoPlaylist(index) &&
+        !(plman.GetPlaylistLockedActions(index)||[]).includes('AddItems');
+}
+function copyTrackToPlaylist(source,item,target) {
+    if(source===target || source!==plman.ActivePlaylist||!playlist||item<0||item>=playlist.Count||!canAddToPlaylist(target))return false;
+    plman.UndoBackup(target);
+    plman.InsertPlaylistItems(target,plman.PlaylistItemCount(target),new FbMetadbHandleList([playlist[item]]));
+    return true;
+}
+function removeCurrentTrack(index=plman.ActivePlaylist) {
+    if(index<0||isLibraryPlaylist(index)||plman.IsAutoPlaylist(index)||
+        (plman.GetPlaylistLockedActions(index)||[]).includes('RemoveItems')||selectedTrack<0||!playlist||selectedTrack>=playlist.Count)return false;
+    plman.UndoBackup(index);plman.RemovePlaylistSelection(index);selectedTrack=-1;picked=null;window.Repaint();return true;
+}
 function playlistLabel(index) {
     return isLibraryPlaylist(index)?tr('Library'):plman.GetPlaylistName(index);
 }
@@ -520,8 +544,10 @@ function drawPlaylistPicker(gr,x,y,w,h) {
         }
         area(id,x,yy,rowWidth,row,e => {
             if (editing) return;
+            const wasActive=plman.ActivePlaylist===i;
+            if(playlistEdit)cancelPlaylistEdit();
             plman.ActivePlaylist=i;
-            if (e.x>=start && e.x<start+nameWidth && !library && !locks.includes('RenamePlaylist'))
+            if (wasActive && e.x>=start && e.x<start+nameWidth && !library && !locks.includes('RenamePlaylist'))
                 editPlaylistName(i,plman.GetPlaylistName(i));
         });
     }
@@ -926,7 +952,10 @@ function playlistActions(index) {
             if (shell.Popup(tr('Remove playlist')+' "'+name+'"?',0,tr('Playlists'),0x124)===6)
                 plman.RemovePlaylistSwitch(index);
         }],
-        ['Duplicate playlist',valid,() => { plman.ActivePlaylist=plman.DuplicatePlaylist(index,copyName); }],
+        ['Duplicate playlist',valid,() => {
+            if(library){const copy=plman.CreatePlaylist(index+1,copyName);plman.InsertPlaylistItems(copy,0,plman.GetPlaylistItems(index));plman.ActivePlaylist=copy;}
+            else plman.ActivePlaylist=plman.DuplicatePlaylist(index,copyName);
+        }],
         ['Move playlist up',valid && index>0,() => plman.MovePlaylist(index,index-1)],
         ['Move playlist down',valid && index+1<plman.PlaylistCount,() => plman.MovePlaylist(index,index+1)],
         ['Save playlist',valid,() => { plman.ActivePlaylist=index; fb.RunMainMenuCommand('File/Save playlist...'); }],
@@ -962,7 +991,7 @@ function playlistDropAt(hit,y,drag=playlistDrag) {
     if (!target) return null;
     const index=Number(target[2]), after=y>=hit.y+hit.h/2;
     if (drag.kind==='track' && target[1]==='playlistRow' && index!==drag.playlist &&
-        !plman.IsAutoPlaylist(index) && !(plman.GetPlaylistLockedActions(index) || []).includes('AddItems'))
+        canAddToPlaylist(index))
         return {kind:'copy',index};
     if (drag.kind==='track' && target[1]==='track' && drag.playlist===plman.ActivePlaylist &&
         !(plman.GetPlaylistLockedActions(drag.playlist) || []).includes('ReorderItems'))
@@ -977,8 +1006,7 @@ function finishPlaylistDrag(drag,hit,y) {
     if (!target) return;
     if (target.kind==='copy') {
         if (drag.playlist!==plman.ActivePlaylist || drag.item>=playlist.Count) return;
-        plman.UndoBackup(target.index);
-        plman.InsertPlaylistItems(target.index,plman.PlaylistItemCount(target.index),new FbMetadbHandleList([playlist[drag.item]]));
+        copyTrackToPlaylist(drag.playlist,drag.item,target.index);
         return;
     }
     const insertion=target.index+Number(target.after);

@@ -11,20 +11,48 @@ const treeSections=[
     ['Recently Loved (1 week)','artist','%mood% DURING LAST 1 WEEK'],
     ['Recently Loved (5 weeks)','artist','%mood% DURING LAST 5 WEEKS']
 ];
-function indexLibraryTree(items) {
-    treeItems=items; treeQueries.clear();
+let libraryIndexGeneration=0,libraryIndexProgress=null;
+function indexLibraryTree(items,done) {
+    const generation=++libraryIndexGeneration,total=items.Count,result=[];
     const expression=['[%album artist%]','[%album%]','[%genre%]','$year(%date%)','[%relative_path%]',
-        '[%title%]','[%tracknumber%]','[%date%]','[$if2(%play_counter%,%play_count%)]','[%last_played%]'].join('$char(31)');
-    const rows=format(expression).EvalWithMetadbs(items);
-    treeTracks=rows.map((entry,i)=>{
-        const [artist,album,genre,year,relative,title,number,date,plays,lastPlayed]=entry.split('\x1f');
-        const handle=items[i], key=handleKey(handle);
-        const path=(relative||handle.Path||'').replace(/\//g,'\\');
-        const parts=path.replace(/^[a-z]:\\(?:Music|Singles|DTS Music)\\/i,'').split('\\');
-        return {handle,key,artist:artist||tr('Unknown artist'),album:album||tr('Tracks without an album'),
-            genre:genre||tr('Unknown genre'),year:year||tr('Unknown year'),parts:parts.slice(0,-1),
-            title:title||parts[parts.length-1],number,date,plays:Number(plays)||0,lastPlayed};
-    });
+        '[%title%]','[%tracknumber%]','[%date%]','[$if2(%play_counter%,%play_count%)]','[%last_played%]','[%discnumber%]'].join('$char(31)');
+    const tf=format(expression);let at=0,maxBatchMs=0,lastProgress=0;
+    libraryIndexProgress={at:0,total};
+    function step() {
+        if(generation!==libraryIndexGeneration)return;
+        const started=Date.now(),end=Math.min(total,at+48),batch=[];
+        for(let i=at;i<end;i++)batch.push(items[i]);
+        if(batch.length) {
+            const rows=tf.EvalWithMetadbs(new FbMetadbHandleList(batch));
+            rows.forEach((entry,i)=>{
+                const [artist,album,genre,year,relative,title,number,date,plays,lastPlayed,disc]=entry.split('\x1f');
+                const handle=batch[i],key=handleKey(handle);
+                const path=(relative||handle.Path||'').replace(/\//g,'\\');
+                const parts=path.replace(/^[a-z]:\\(?:Music|Singles|DTS Music)\\/i,'').split('\\');
+                result.push({handle,key,artist:artist||tr('Unknown artist'),album:album||tr('Tracks without an album'),
+                    genre:genre||tr('Unknown genre'),year:year||tr('Unknown year'),parts:parts.slice(0,-1),
+                    title:title||parts[parts.length-1],number,date,plays:Number(plays)||0,lastPlayed,
+                    sortFields:[artist||'',date||'',album||'',disc||'',number||'',title||parts[parts.length-1]||'']});
+            });
+        }
+        at=end;maxBatchMs=Math.max(maxBatchMs,Date.now()-started);libraryIndexProgress={at,total};
+        if(at<total) {
+            if(Date.now()-lastProgress>250){lastProgress=Date.now();window.Repaint();}
+            // Yield to the foobar2000 UI thread after every small metadata batch.
+            setTimeout(step,1);return;
+        }
+        result.sort(compareLibraryTracks);
+        treeItems=items;treeTracks=result;treeQueries.clear();libraryIndexProgress=null;
+        done(maxBatchMs);
+    }
+    setTimeout(step,1);
+}
+function compareLibraryTracks(a,b) {
+    for(let i=0;i<a.sortFields.length;i++) {
+        const order=treeCollator.compare(a.sortFields[i],b.sortFields[i]);
+        if(order)return order;
+    }
+    return 0;
 }
 function branchTracks(section,tracks) {
     const query=section[2];
@@ -97,12 +125,28 @@ function librarySelectionIndex() {
     const index=plman.FindPlaylist(librarySelectionPlaylistName);
     return index>=0 && index<plman.PlaylistCount ? index : -1;
 }
+// One-time migration only: the previous experimental release installed this
+// exact set of native locks. Remove our lock, not any unrelated/user lock.
+function releaseLegacyLibraryLock() {
+    if(window.GetProperty('HiFoo: Library lock migration completed',false))return;
+    const index=librarySelectionIndex();
+    if(index<0)return;
+    const expected=['AddItems','RemoveItems','ReplaceItems','RenamePlaylist','RemovePlaylist'];
+    try {
+        const current=plman.GetPlaylistLockedActions(index)||[];
+        if(current.length===expected.length&&expected.every(action=>current.includes(action))) {
+            plman.SetPlaylistLockedActions(index,[]);
+            console.log('HiFoo: removed the previous experimental Library lock.');
+        }
+        window.SetProperty('HiFoo: Library lock migration completed',true);
+    }catch(error){console.log('HiFoo: Library lock migration: '+error);}
+}
 function openTreeSelection(node,play) {
     if(!node.tracks.length)return;
     const handles=new FbMetadbHandleList(node.tracks.map(track=>track.handle));
     let index=librarySelectionIndex();
     if(index<0)index=plman.CreatePlaylist(plman.PlaylistCount,librarySelectionPlaylistName);
-    else plman.UndoBackup(index);
+    // The generated view is replaced; no expensive undo snapshot of the whole library.
     plman.ClearPlaylist(index);
     plman.InsertPlaylistItems(index,0,handles);
     plman.ActivePlaylist=index;
@@ -113,6 +157,7 @@ function drawLibrary(gr,x,y,w,h) {
     const fullWidth=w; w-=px(12);
     const pad=px(14), row=px(30), searchH=px(35), footerY=y+h-searchH;
     if(h<=searchH||w<px(95))return;
+    if(libraryIndexProgress&&!treeItems){text(gr,tr('Indexing library')+'... '+libraryIndexProgress.at+'/'+libraryIndexProgress.total,15,x+pad,y,w-2*pad,row,{color:color.muted});return;}
     const shown=Math.max(0,Math.floor((h-searchH-px(5))/row));
     albumOffset=clamp(albumOffset,0,Math.max(0,visibleTree.length-shown));
     visibleTree.slice(albumOffset,albumOffset+shown).forEach(({node,depth,branch},i)=>{

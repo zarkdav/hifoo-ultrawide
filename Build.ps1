@@ -31,7 +31,7 @@ exit /b %errorlevel%
     & cmd.exe /d /c $batch
     if($LASTEXITCODE -ne 0){throw "Native $Architecture build failed."}
 }
-Invoke-NativeBuild 'x64' "cl /nologo /EHsc /O2 /MT /std:c++17 /Fo`"$out\StereoAnalyzer.obj`" /Fe`"$out\StereoAnalyzer-Rms.exe`" `"$source\StereoAnalyzer.cpp`" /link /SUBSYSTEM:WINDOWS ole32.lib mmdevapi.lib shell32.lib user32.lib"
+Invoke-NativeBuild 'x64' "cl /nologo /EHsc /O2 /MT /std:c++17 /Fo`"$out\StereoAnalyzer.obj`" /Fe`"$out\StereoAnalyzer-Rms.exe`" `"$source\StereoAnalyzer.cpp`" /link /SUBSYSTEM:WINDOWS ole32.lib mmdevapi.lib shell32.lib user32.lib ws2_32.lib bcrypt.lib"
 Invoke-NativeBuild 'x86' "cl /nologo /EHsc /O2 /MT /LD /std:c++17 /Fo`"$out\EqWindowGuard.obj`" /Fe`"$out\EqWindowGuard.dll`" `"$source\EqWindowGuard.cpp`" /link /IMPLIB:`"$out\EqWindowGuard.lib`" user32.lib"
 Write-Host "Build complete: $out"
 

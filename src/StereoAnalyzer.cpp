@@ -1,4 +1,5 @@
 #define NOMINMAX
+#include "MeterTransport.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <audioclient.h>
@@ -106,11 +107,10 @@ public:
         packetPeaks = {};
         return result;
     }
-    void write(const std::wstring& path, unsigned sequence)
+    std::string serialize(unsigned sequence)
     {
-        const std::wstring temporary = path + L".tmp";
-        FILE* file = nullptr;
-        if (_wfopen_s(&file, temporary.c_str(), L"w") != 0) return;
+        std::string output; output.reserve(3600);
+        auto append = [&output](int value) { output += std::to_string(value); output += ','; };
         for (int channel = 0; channel < 2; ++channel)
         {
             transform(channel);
@@ -124,20 +124,28 @@ public:
                 for (int k = begin; k < std::max(begin+1, end); ++k)
                     magnitude = std::max(magnitude, std::abs(bins[k]) * 4 / FftSize);
                 const double db = 20 * std::log10(std::max(1e-8, magnitude));
-                fprintf(file, "%d,", limit((db + 72) / 6, 12));
+                append(limit((db + 72) / 6, 12));
             }
         }
         for (int channel = 0; channel < 2; ++channel)
             for (int i = 0; i < WaveSamples; ++i)
-                fprintf(file, "%d,", limit(5000 - 5000 * pcm[channel][(cursor + FftSize - WaveSamples*4 + i*4) % FftSize], 10000));
+                append(limit(5000 - 5000 * pcm[channel][(cursor + FftSize - WaveSamples*4 + i*4) % FftSize], 10000));
         for (int channel = 0; channel < 2; ++channel)
         {
             double energy = 0;
             for (double sample : pcm[channel]) energy += sample * sample;
             const double db = 10 * std::log10(std::max(1e-12, energy / FftSize));
-            fprintf(file, "%d,", limit((db + 60) * 100 / 60, 100));
+            append(limit((db + 60) * 100 / 60, 100));
         }
-        fprintf(file, "%u\n", sequence);
+        output += std::to_string(sequence);
+        return output;
+    }
+    void write(const std::wstring& path, unsigned sequence) {
+        const auto output = serialize(sequence);
+        const std::wstring temporary = path + L".tmp";
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, temporary.c_str(), L"w") != 0) return;
+        fwrite(output.data(), 1, output.size(), file);
         fclose(file);
         MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
@@ -191,7 +199,7 @@ public:
         if (MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) previous = result;
     }
 };
-int Capture(HWND panel, const std::wstring& path)
+int Capture(HWND panel, const std::wstring& path, bool ipc)
 {
     DWORD pid = 0;
     if (!GetWindowThreadProcessId(panel, &pid)) return 1;
@@ -222,6 +230,14 @@ int Capture(HWND panel, const std::wstring& path)
         CloseHandle(ready);
         return 7;
     }
+    MeterTransport transport;
+    if (ipc && !transport.start(path)) {
+        FILE* error = nullptr;
+        if (_wfopen_s(&error, (path + L".error").c_str(), L"w") == 0) {
+            fprintf(error, "%s\n", transport.error().c_str()); fclose(error);
+        }
+        client->Stop(); CloseHandle(ready); return 8;
+    }
     StereoFrame frame;
     PeakMeter meter;
     const std::wstring peakPath = path + L".peak";
@@ -245,23 +261,29 @@ int Capture(HWND panel, const std::wstring& path)
         const auto now = Clock::now();
         if (now >= nextPeak)
         {
-            meter.publish(peakPath, frame.takePeaks(), now);
+            const auto peaks = frame.takePeaks();
+            if (ipc) transport.setPeaks(meter.update(peaks, now));
+            else meter.publish(peakPath, peaks, now);
             nextPeak = now + std::chrono::milliseconds(15);
         }
         if (now >= nextSpectrum)
         {
             if (!spectrumHasSamples) frame.append(nullptr, SampleRate / 40);
-            frame.write(path, ++sequence);
+            if (ipc) transport.setSpectrum(frame.serialize(++sequence));
+            else frame.write(path, ++sequence);
             spectrumHasSamples = false;
             nextSpectrum = now + std::chrono::milliseconds(25);
         }
     }
     client->Stop();
     CloseHandle(ready);
-    DeleteFileW(path.c_str());
-    DeleteFileW((path + L".tmp").c_str());
-    DeleteFileW(peakPath.c_str());
-    DeleteFileW((peakPath + L".tmp").c_str());
+    if (ipc) transport.stop();
+    else {
+        DeleteFileW(path.c_str());
+        DeleteFileW((path + L".tmp").c_str());
+        DeleteFileW(peakPath.c_str());
+        DeleteFileW((peakPath + L".tmp").c_str());
+    }
     return 0;
 }
 
@@ -269,13 +291,32 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
     int count = 0;
     LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
-    if (!args || count != 3) { LocalFree(args); return 1; }
+    if (!args || (count != 3 && count != 4)) { LocalFree(args); return 1; }
     HWND panel = reinterpret_cast<HWND>(_wcstoui64(args[1], nullptr, 10));
     std::wstring path(args[2]);
+    const bool ipc = count == 4 && std::wstring(args[3]) == L"--ipc";
+    if (count == 4 && !ipc) { LocalFree(args); return 1; }
     LocalFree(args);
+    HANDLE singleton = nullptr;
+    if (ipc) {
+        DWORD pid = 0;
+        if (!GetWindowThreadProcessId(panel, &pid)) return 1;
+        const std::wstring name = L"Local\\HiFooMeter-" + std::to_wstring(pid) + L"-" + std::to_wstring(reinterpret_cast<UINT_PTR>(panel));
+        singleton = CreateMutexW(nullptr, FALSE, name.c_str());
+        if (!singleton) return 2;
+        if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(singleton); return 0; }
+    }
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(initialized)) return 2;
-    const int result = Capture(panel, path);
+    if (FAILED(initialized)) { if (singleton) CloseHandle(singleton); return 2; }
+    const int result = Capture(panel, path, ipc);
+    if (ipc && result != 0) {
+        FILE* file = nullptr;
+        const std::wstring errorPath = path + L".error";
+        if (_wfopen_s(&file, errorPath.c_str(), L"a") == 0) {
+            fprintf(file, "Native analyzer exit code: %d\n", result); fclose(file);
+        }
+    }
     CoUninitialize();
+    if (singleton) CloseHandle(singleton);
     return result;
 }

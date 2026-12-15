@@ -1,4 +1,4 @@
-﻿# HiFoo-Ultrawide
+# HiFoo-Ultrawide
 
 An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from a custom HiFoo layout for a 57-inch ultrawide display. It combines a large volume dial and brushed-metal controls with a DPI-aware interface, a music library, album artwork, playback queue, track information, lyrics, biography and modern audio visualizations.
 
@@ -16,6 +16,21 @@ An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from
 - Original MilkDrop preset **Smoke 1998**.
 
 The tested configuration is foobar2000 **2.1.6 x86**, Columns UI **2.1.0**, Spider Monkey Panel **1.6.1** and MilkDrop **0.10.5** on Windows 11. Later component versions and x64/ARM64 foobar2000 have not been validated. The native audio analyzer uses Windows process-loopback capture.
+
+### Playlist and library controls
+
+- **Library:** expand the tree using its toggles; double-click a concrete artist, album, folder or track to populate the dedicated Library playlist (a track also starts playback). This is a generated selection view. HiFoo blocks manual imports and removal in that view, while still allowing sorting, reordering and copying tracks out to ordinary playlists. The theme does not install a persistent native playlist lock.
+- **Playlists:** click `+` to create a playlist, click an inactive playlist to activate it, and click its active name to edit it (Enter saves, Esc cancels). Drag playlist rows to reorder them. Click `×` beside an ordinary playlist to remove the playlist, with confirmation.
+- **Tracks:** drag a track onto an ordinary playlist in the Playlists tab, or right-click and choose **Add to playlist**, including **New playlist from selection**. Explorer files can also be dropped into an ordinary playlist or onto its name in the Playlists tab. Remove selected entries from an ordinary playlist with Delete or **Remove track from playlist**. This does not delete the music file.
+- Locked playlists and autoplaylists are not valid manual import destinations. The reserved Library playlist cannot be renamed or removed through the theme's own controls.
+
+The playlist routing/protection regression test can be run with `node tests/playlist-ux.cjs` (mocked foobar2000 playlist manager).
+
+### Performance diagnostics
+
+The UI uses the original rendering path and the audio meter sampling intervals have not been reduced. The native analyzer retains spectrum, RMS, waveform and peak measurements **in memory**, and exposes them through a read-only HTTP endpoint bound exclusively to `127.0.0.1`, on a dynamically allocated port with a random 128-bit token. Spider Monkey Panel 1.6.1 does not expose direct Windows shared-memory mapping; its asynchronous MSXML client reads the latest frame without blocking on a disk file. No administrator rights, COM registration, external network service or new foobar2000 component are required. A small local temporary descriptor is written once to discover the endpoint and removed when the helper exits. The legacy temporary-file transport is only activated if the memory connection is unavailable for eight seconds; the fallback is recorded in the diagnostic log. Audio analysis helpers start on playback rather than on an idle startup.
+
+Initial library metadata is collected in small asynchronous batches and sorted in memory, so the playlist UI can respond while the library tree is being prepared. The `hifoo-startup-performance.txt` and `hifoo-playback-performance.txt` diagnostics in the theme script folder (`profile/hifoo-ultrawide`, or `profile/georgia` in older installations) record startup timings, the longest metadata batch, transport selection, and the first playback's response-observation and UI-paint timings. Neither file contains song names or music paths. `node tests/meter-ipc.cjs` tests payload validation and confirms that the discovery file is not reread on each frame. `tests/meter-transport-test.cpp` provides a synthetic native endpoint for integration testing.
 
 ## Required components
 
