@@ -1,0 +1,12 @@
+const fs=require('fs'),vm=require('vm'),path=require('path'),assert=require('assert');
+const s=fs.readFileSync(path.join(__dirname,'../src/hifoo-controls.js'),'utf8');
+let reads=0, stats=0, explored='';
+const cue='D:\\Music\\Example Album.cue', flac='D:\\Music\\Example Album.flac';
+const ctx=vm.createContext({systemLocale:'en-US',track:{Path:cue,SubSong:13},handleKey:h=>h.Path+'#'+h.SubSong,value:(h,expr)=>expr.includes('tracknumber')?'13':'36.3 MB',utils:{ReadTextFile(){reads++;return 'FILE "Example Album.flac" WAVE\n TRACK 13 AUDIO\n INDEX 01 44:12:00';},FileExists:p=>p===flac,GetFileSize:p=>{assert.equal(p,flac);stats++;return 284500000;}},ActiveXObject:function(id){return id==='Shell.Application'?{ShellExecute:(...args)=>{explored=args[1]}}:{GetAbsolutePathName:p=>p};}});
+vm.runInContext(s.slice(s.indexOf('const cueAudioCache='),s.indexOf('function drawAudioDetails')),ctx);
+assert.equal(vm.runInContext('displayFileSize(track)',ctx),'284.5 MB');
+assert.equal(vm.runInContext('displayFileSize(track)',ctx),'284.5 MB');
+vm.runInContext('openContainingFolder(track)',ctx);
+assert.equal(explored,'/select,"'+flac+'"');assert.equal(reads,1);assert.equal(stats,1);
+assert.equal(vm.runInContext('displayFileSize({Path:"D:\\\\Music\\\\Example Track.flac"})',ctx),'36.3 MB');
+console.log('PASS: CUE resolves the backing FLAC, caches the file size and opens the correct Explorer location.');

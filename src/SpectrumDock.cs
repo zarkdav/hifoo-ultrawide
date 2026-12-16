@@ -186,6 +186,14 @@ internal static class SpectrumDock
 
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int Size;
+        public uint Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public Rect CaretBounds;
+    }
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr handle, uint flags);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr handle, out Rect bounds);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
@@ -193,6 +201,10 @@ internal static class SpectrumDock
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr handle);
     [DllImport("user32.dll", EntryPoint="ShowWindow")] private static extern bool ShowNativeWindow(IntPtr handle, int command);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr handle, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, VisitWindow visit, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr handle, ref Point point);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern bool SetProp(IntPtr handle, string label, IntPtr value);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr RemoveProp(IntPtr handle, string label);
 
@@ -632,9 +644,44 @@ internal static class SpectrumDock
             SendMessage(GetParent(slider), scroll, new IntPtr(8), slider);
         }
     }
+    private static int DismissPopupOutside(IntPtr panel, Point point)
+    {
+        const uint PopupMenuMode = 0x0010;
+        const uint CancelMode = 0x001F;
+        uint process;
+        uint thread = GetWindowThreadProcessId(panel, out process);
+        if (thread == 0) return 2;
+        SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(panel));
+        if (!ClientToScreen(panel, ref point)) return 2;
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
+        if (!GetGUIThreadInfo(thread, ref info) || (info.Flags & PopupMenuMode) == 0 ||
+            info.MenuOwner == IntPtr.Zero || GetAncestor(info.MenuOwner, 2) != GetAncestor(panel, 2)) return 0;
+
+        bool foundPopup = false;
+        bool insidePopup = false;
+        EnumThreadWindows(thread, delegate(IntPtr handle, IntPtr state)
+        {
+            if (!IsWindowVisible(handle)) return true;
+            var name = new StringBuilder(16);
+            GetClassName(handle, name, name.Capacity);
+            Rect bounds;
+            if (name.ToString() != "#32768" || !GetWindowRect(handle, out bounds)) return true;
+            foundPopup = true;
+            insidePopup = point.X >= bounds.Left && point.X < bounds.Right &&
+                          point.Y >= bounds.Top && point.Y < bounds.Bottom;
+            return !insidePopup;
+        }, IntPtr.Zero);
+        if (foundPopup && !insidePopup) PostMessage(info.MenuOwner, CancelMode, IntPtr.Zero, IntPtr.Zero);
+        return 0;
+    }
+
     private static int Main(string[] args)
     {
         long handle;
+        int x, y;
+        if (args.Length == 4 && args[0] == "dismiss-popup-outside" && Int64.TryParse(args[1], out handle) &&
+            Int32.TryParse(args[2], out x) && Int32.TryParse(args[3], out y))
+            return DismissPopupOutside(new IntPtr(handle), new Point { X = x, Y = y });
         if (args.Length == 2 && args[0] == "eq" && Int64.TryParse(args[1], out handle)) return EqualizerBridge(new IntPtr(handle));
         if (args.Length == 2 && args[0] == "probe-ac3" && Int64.TryParse(args[1], out handle) && handle > 0) return RunAudioProbe(handle);
         int height;

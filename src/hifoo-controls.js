@@ -108,56 +108,82 @@ function showNowPlaying() {
     selectPlaylistTrack(location.PlaylistIndex,selectedTrack);
     window.Repaint();
 }
-function selectPlaylistTrack(index, item) {
-    if (index < 0 || !playlist || item < 0 || item >= playlist.Count) return false;
+let trackSelection=new Set(), selectionAnchor=-1, movingTrackSelection=false;
+function resetTrackSelection() {trackSelection.clear();selectionAnchor=-1;selectedTrack=-1;}
+function selectPlaylistTrack(index,item,mode='single',refreshDetails=true) {
+    if(index<0||!playlist||item<0||item>=playlist.Count)return false;
+    if(mode==='preserve'&&trackSelection.has(item)) {
+        // Right-clicking or dragging a selected row keeps the entire selection.
+    } else if((mode==='range'||mode==='extend')&&selectionAnchor>=0) {
+        if(mode==='range')trackSelection.clear();
+        for(let i=Math.min(selectionAnchor,item);i<=Math.max(selectionAnchor,item);i++)trackSelection.add(i);
+    } else if(mode==='toggle') {
+        if(trackSelection.has(item))trackSelection.delete(item);else trackSelection.add(item);
+        selectionAnchor=item;
+    } else {trackSelection=new Set([item]);selectionAnchor=item;}
     selectedTrack=item;
-    plman.ClearPlaylistSelection(index);
-    plman.SetPlaylistSelectionSingle(index,item,true);
+    syncTrackSelection(index);
     plman.SetPlaylistFocusItem(index,item);
     picked=playlist[item];
-    updateDetails(picked);
+    if (refreshDetails) updateDetails(picked);
     return true;
+}
+function syncTrackSelection(index) {
+    plman.ClearPlaylistSelection(index);
+    if(trackSelection.size)plman.SetPlaylistSelection(index,Array.from(trackSelection),true);
+}
+function selectedTrackIndexes(item) {
+    return trackSelection.has(item)?Array.from(trackSelection).sort((a,b)=>a-b):[item];
 }
 function showTrackMenu(x,y,item) {
     const index=plman.ActivePlaylist;
-    if (!selectPlaylistTrack(index,item)) return;
+    if (!selectPlaylistTrack(index,item,'preserve',false)) return;
+    const clickedTrack=picked;
     const menu=window.CreatePopupMenu();
-    menu.AppendMenuItem(0,1,tr("Play"));
-    menu.AppendMenuItem(0,2,tr("Add to playback queue"));
-    const queue=plman.FindPlaybackQueueItemIndex(picked,index,item);
-    if (queue>=0) menu.AppendMenuItem(0,3,tr("Remove from playback queue"));
-    menu.AppendMenuItem(0,4,tr("Track info"));
     const sort=window.CreatePopupMenu();
     const available=!plman.IsAutoPlaylist(index);
     const orders=[[tr('Artist / year / album'),libraryArtistSort],[tr('Track title'),'%title%'],[tr('By path'),'%path%']];
     orders.forEach(([label],i)=>sort.AppendMenuItem(available?0:1,10+i,label));
     sort.AppendTo(menu,0,tr('Sort playlist'));
+    menu.AppendMenuItem(0,5,tr('Refresh list'));
+    const edit=window.CreatePopupMenu();
+    const queue=plman.FindPlaybackQueueItemIndex(clickedTrack,index,item);
+    if (queue>=0) edit.AppendMenuItem(0,3,tr("Remove from playback queue"));
+    edit.AppendMenuItem(0,4,tr("Track info"));
     const search=window.CreatePopupMenu();
     const searchFields=[['Artist','artist','[%artist%]'],['Album','album','[%album%]'],
         ['Title','[%title%]'],['Genre','genre','[%genre%]'],['Date','date','[%date%]']];
     searchFields.forEach(([label,,expression],i)=>search.AppendMenuItem(value(picked,expression)?0:1,20+i,tr(label)));
-    search.AppendTo(menu,0,tr('Search for the same'));
-    menu.AppendMenuItem(0,5,tr('Refresh list'));
+    search.AppendTo(edit,0,tr('Search for the same'));
     const canRemove=available && !isLibraryPlaylist(index) && !(plman.GetPlaylistLockedActions(index) || []).includes('RemoveItems');
-    menu.AppendMenuItem(canRemove?0:1,6,tr('Remove track from playlist')+'\tDel');
+    if (canRemove) edit.AppendMenuItem(0,6,(trackSelection.size>1?tr('Remove selected tracks'):tr('Remove track from playlist'))+'\tDel');
     const addMenu=window.CreatePopupMenu(), destinations=[];
     addMenu.AppendMenuItem(0,7,tr('New playlist from selection'));
     for(let i=0;i<plman.PlaylistCount;i++) if(i!==index && canAddToPlaylist(i)) {
         destinations.push(i);addMenu.AppendMenuItem(0,10000+destinations.length-1,playlistLabel(i));
     }
-    addMenu.AppendTo(menu,0,tr('Add to playlist'));
-    const playlistMenu=window.CreatePopupMenu(), actions=playlistActions(index), playlistBase=40;
-    appendPlaylistActions(playlistMenu,actions,playlistBase);
-    playlistMenu.AppendTo(menu,0,tr('Playlist'));
+    addMenu.AppendTo(edit,0,tr('Add to playlist'));
+    edit.AppendTo(menu,0,tr('Edit'));
     menu.AppendMenuSeparator();
     const context=fb.CreateContextMenuManager();
-    const base=100;
-    context.InitContext(new FbMetadbHandleList([picked]));
+    const base=Math.max(20000,10000+destinations.length);
+    // Use the active playlist context so native commands can locate the selected rows.
+    context.InitContextPlaylist();
     context.BuildMenu(menu,base);
-    const id=menu.TrackPopupMenu(x,y);
-    if (id===1) plman.ExecutePlaylistDefaultAction(index,item);
-    else if (id===2) addSelectedToQueue();
-    else if (id===3) { plman.RemoveItemFromPlaybackQueue(queue); window.Repaint(); }
+    const id=trackPlaylistPopup(menu,x,y,'track');
+    if (id>=base) {
+        // Dispatch the native command while its playlist context is still current.
+        const executed=context.ExecuteByID(id-base);
+        console.log('HiFoo menu #'+playlistPopupNumber+' native_result='+executed+' native_id='+(id-base));
+        return;
+    }
+    if (index!==plman.ActivePlaylist || !playlist || !playlist[item] ||
+        handleKey(playlist[item])!==handleKey(clickedTrack)) {
+        if (id>0) console.log('HiFoo menu #'+playlistPopupNumber+' selection changed before dispatch');
+        return;
+    }
+    if (picked===clickedTrack && (!details || handleKey(details)!==handleKey(clickedTrack))) updateDetails(clickedTrack);
+    if (id===3) { plman.RemoveItemFromPlaybackQueue(queue); window.Repaint(); }
     else if (id===4) chooseTab(TRACK_INFO);
     else if (id===5) loadPlaylist();
     else if (id===6 && canRemove) removeCurrentTrack(index);
@@ -167,13 +193,12 @@ function showTrackMenu(x,y,item) {
         panelOffset=target;editPlaylistName(target,plman.GetPlaylistName(target));
     }
     else if(id>=10000 && id<10000+destinations.length) copyTrackToPlaylist(index,item,destinations[id-10000]);
-    else if (id>=playlistBase && id<playlistBase+actions.length) actions[id-playlistBase].run();
     else if (id>=10 && id<10+orders.length && available) plman.SortByFormatV2(index,orders[id-10][1],1);
     else if (id>=20 && id<20+searchFields.length) {
         const [,field,expression]=searchFields[id-20];
         librarySearchField=field;filter=value(picked,expression);libraryPreset=0;
         refreshLibraryMatches();chooseTab(LIBRARY);applyFilter();
-    } else if (id>=base) context.ExecuteByID(id-base);
+    }
 }
 
 const playOrders = [
@@ -376,13 +401,6 @@ function drawVisualSelector(gr,x,y,mode,w,h) {
     drawPanelGlyph(gr,['spectrum','spectrogram','milkdrop','peak'][mode],x,y,w,h,shift);
     area(id,x,y,w,h,()=>setVisualMode(mode));
 }
-function addSelectedToQueue() {
-    const index = plman.ActivePlaylist;
-    if (index >= 0 && selectedTrack >= 0 && selectedTrack < plman.PlaylistItemCount(index)) {
-        plman.AddPlaylistItemToPlaybackQueue(index, selectedTrack);
-        chooseTab(QUEUE);
-    }
-}
 function setLoopPoint(which) {
     if (!fb.IsPlaying || fb.PlaybackLength <= 0) return;
     if (which === 'A') {
@@ -489,13 +507,13 @@ function canAddToPlaylist(index) {
 function copyTrackToPlaylist(source,item,target) {
     if(source===target || source!==plman.ActivePlaylist||!playlist||item<0||item>=playlist.Count||!canAddToPlaylist(target))return false;
     plman.UndoBackup(target);
-    plman.InsertPlaylistItems(target,plman.PlaylistItemCount(target),new FbMetadbHandleList([playlist[item]]));
+    plman.InsertPlaylistItems(target,plman.PlaylistItemCount(target),new FbMetadbHandleList(selectedTrackIndexes(item).map(i=>playlist[i])));
     return true;
 }
 function removeCurrentTrack(index=plman.ActivePlaylist) {
     if(index<0||isLibraryPlaylist(index)||plman.IsAutoPlaylist(index)||
-        (plman.GetPlaylistLockedActions(index)||[]).includes('RemoveItems')||selectedTrack<0||!playlist||selectedTrack>=playlist.Count)return false;
-    plman.UndoBackup(index);plman.RemovePlaylistSelection(index);selectedTrack=-1;picked=null;window.Repaint();return true;
+        (plman.GetPlaylistLockedActions(index)||[]).includes('RemoveItems')||!trackSelection.size||!playlist)return false;
+    plman.UndoBackup(index);syncTrackSelection(index);plman.RemovePlaylistSelection(index);resetTrackSelection();picked=null;window.Repaint();return true;
 }
 function playlistLabel(index) {
     return isLibraryPlaylist(index)?tr('Library'):plman.GetPlaylistName(index);
@@ -554,14 +572,13 @@ function drawPlaylistPicker(gr,x,y,w,h) {
 }
 function drawQueue(gr, x, y, w, h) {
     const items = plman.GetPlaybackQueueContents();
-    button(gr, 'queueSelected', tr("Add selection"), x + px(14), y, px(190), px(33), addSelectedToQueue, false);
     const rows = items.map((item, index) => ({
         title:tr("Queue ")+(index+1)+'  /  '+value(item.Handle,'%title%[  /  %artist%]'),
         action:() => { updateDetails(item.Handle); chooseTab(TRACK_INFO); },
         remove:() => { plman.RemoveItemFromPlaybackQueue(index); window.Repaint(); }
     }));
     if (!rows.length) rows.push({title:tr("The playback queue is empty.")});
-    drawScrollPanel(gr, x, y + px(42), w, h - px(42), rows);
+    drawScrollPanel(gr, x, y, w, h, rows);
 }
 function trackInfoSections(handle) {
     const record=review(handle);
@@ -575,7 +592,7 @@ function trackInfoSections(handle) {
             ['Codec','[%codec%]'],[tr("Profile"),'[%codec_profile%]'],[tr("Container"),'$upper($ext(%path%))'],
             [tr("Bitrate"),'[%bitrate% kb/s]'],[tr("Sample rate"),'[%samplerate% Hz]'],
             [tr("Channels"),'[%channels%]'],[tr("Bit depth"),'[%bitspersample% bits]'],
-            [tr("File size"),'[%filesize_natural%]'],['Dur\xe9e','[%length%]'],[tr("File"),'[%path%]', 'file']]],
+            [tr(/\.cue$/i.test(handle.Path)?'Audio file size':'File size'),()=>displayFileSize(handle)],['Dur\xe9e','[%length%]'],[tr("File"),'[%path%]', 'file']]],
         [tr("Playback history and ReplayGain"),[
             [tr("Play count"),'[$if2(%play_counter%,%play_count%)]'],[tr("First played"),'[%first_played%]'],
             [tr("Last played"),'[%last_played%]'],[tr("Album gain"),'[%replaygain_album_gain%]'],
@@ -593,7 +610,7 @@ function trackInfoSections(handle) {
             [tr("Similar artists"),'[%lastfm_similar_artist%]'],[tr("Listens"),'[%lastfm_artist_playcount%]'],
             [tr("Listeners"),'[%lastfm_artist_listeners%]']]]
     ];
-    const sections=fields.map(([title,entries]) => [title,entries.map(([label,expr,kind])=>[label,value(handle,expr),kind])
+    const sections=fields.map(([title,entries]) => [title,entries.map(([label,expr,kind])=>[label,typeof expr==='function'?expr():value(handle,expr),kind])
         .filter(([,v])=>v && v!=='?')]);
     if (sections[2][1].every(([label])=>label!==tr('Play count'))) sections[2][1].unshift([tr("Play count"),tr("No plays recorded")]);
     sections[2][1].push([tr("Rating"),record.stars+' / 5'],[tr("Vote"),record.vote===1?tr("Thumbs up"):record.vote===-1?tr("Thumbs down"):'\u2014']);
@@ -647,7 +664,7 @@ function drawTrackInfo(gr,x,y,w,h) {
             try {
                 const shell=new ActiveXObject('Shell.Application');
                 if (link.url) shell.ShellExecute(link.url,'','','open',1);
-                else shell.ShellExecute('explorer.exe','/select,"'+path+'"','','open',1);
+                else openContainingFolder(details);
             } catch (error) {
                 fb.ShowPopupMessage(tr(link.url?'Unable to open the link.':'Unable to open the containing folder.'),'HiFoo');
             }
@@ -981,8 +998,8 @@ function appendPlaylistActions(menu,actions,base) {
 function showPlaylistMenu(x,y,index) {
     const menu=window.CreatePopupMenu(), actions=playlistActions(index);
     appendPlaylistActions(menu,actions,1);
-    const id=menu.TrackPopupMenu(x,y);
-    if (id>0) actions[id-1].run();
+    const id=trackPlaylistPopup(menu,x,y,'playlist');
+    if (id>0 && actions[id-1]) actions[id-1].run();
 }
 
 function playlistDropAt(hit,y,drag=playlistDrag) {
@@ -1015,12 +1032,23 @@ function finishPlaylistDrag(drag,hit,y) {
     if (target.kind==='playlist') {
         cancelPlaylistEdit();
         plman.MovePlaylist(drag.item,destination);
-    } else if (selectPlaylistTrack(drag.playlist,drag.item)) {
+    } else if (drag.playlist===plman.ActivePlaylist && selectPlaylistTrack(drag.playlist,drag.item,'preserve')) {
+        const source=selectedTrackIndexes(drag.item), count=playlist.Count;
+        const first=source[0], drop=insertion-source.filter(i=>i<insertion).length;
+        const contiguous=source[source.length-1]-first+1===source.length;
+        if(contiguous&&drop===first)return;
         plman.UndoBackup(drag.playlist);
-        if (plman.MovePlaylistSelection(drag.playlist,destination-drag.item)) {
-            selectedTrack=destination;
-            plman.SetPlaylistFocusItem(drag.playlist,destination);
-        }
+        movingTrackSelection=true;
+        try {
+            // Moving a disjoint selection to the end first gathers it without
+            // removing or reinserting tracks (which could interrupt playback).
+            if(!contiguous)plman.MovePlaylistSelection(drag.playlist,count);
+            const from=contiguous?first:count-source.length;
+            if(drop!==from)plman.MovePlaylistSelection(drag.playlist,drop-from);
+        } finally {movingTrackSelection=false;loadPlaylist();}
+        trackSelection=new Set(Array.from({length:source.length},(_,i)=>drop+i));
+        selectedTrack=drop+source.indexOf(drag.item);selectionAnchor=selectedTrack;
+        plman.SetPlaylistFocusItem(drag.playlist,selectedTrack);
     }
 }
 
@@ -1092,6 +1120,64 @@ function audioBadge(codec,path) {
     return (/^[A-Z0-9]+(?:[.+-][A-Z0-9]+)*/i.exec(codec) || [''])[0].slice(0,9).toUpperCase();
 }
 
+const cueAudioCache=new Map();
+function isLocalAudioPath(path) {
+    return /^(?:[a-z]:\\|\\\\[^\\]+\\)/i.test(path||'')&&!/["\r\n]/.test(path);
+}
+function cueBackingFile(track) {
+    let path=track.Path;
+    if(!isLocalAudioPath(path)||!/\.cue$/i.test(path))return '';
+    const key=handleKey(track);
+    if(cueAudioCache.has(key))return cueAudioCache.get(key);
+    let result='';
+    try {
+        const dirs=path.slice(0,path.lastIndexOf('\\')+1);
+        const target=parseInt(value(track,'[%tracknumber%]'),10);
+        let current='', files=new Set(), match='';
+        for(const line of utils.ReadTextFile(path).split(/\r?\n/)){
+            const f=/^\s*FILE\s+(?:"([^"]+)"|(.+?))\s+\S+\s*$/i.exec(line);
+            if(f){current=(f[1]||f[2]).trim().replace(/\//g,'\\');files.add(current);continue;}
+            const t=/^\s*TRACK\s+(\d+)\s+\S+/i.exec(line);
+            if(t&&Number(t[1])===target)match=current;
+        }
+        const file=match||(files.size===1?Array.from(files)[0]:'');
+        if(file){
+            const backing=isLocalAudioPath(file)?file:dirs+file;
+            if(isLocalAudioPath(backing)) {
+                const fso=new ActiveXObject('Scripting.FileSystemObject');
+                const absolute=fso.GetAbsolutePathName(backing);
+                if(utils.FileExists(absolute))result=absolute;
+            }
+        }
+    }catch(error){}
+    if(cueAudioCache.size>=128)cueAudioCache.clear();
+    cueAudioCache.set(key,result);return result;
+}
+const cueSizeCache=new Map();
+function displayFileSize(track) {
+    if(!track)return '';
+    if(!/\.cue$/i.test(track.Path))return value(track,'[%filesize_natural%]');
+    const path=cueBackingFile(track);
+    if(!path)return '';
+    if(!cueSizeCache.has(path)) {
+        let label='';
+        try {
+            const size=utils.GetFileSize(path);
+            if(size>0)label=(size/1000000).toLocaleString(systemLocale,{maximumFractionDigits:1})+' MB';
+        }catch(error){}
+        if(cueSizeCache.size>=128)cueSizeCache.clear();
+        cueSizeCache.set(path,label);
+    }
+    return cueSizeCache.get(path);
+}
+function openContainingFolder(track) {
+    if(!track)return;
+    const path=cueBackingFile(track)||track.Path;
+    if(!isLocalAudioPath(path))return;
+    try{new ActiveXObject('Shell.Application').ShellExecute('explorer.exe','/select,"'+path+'"','','open',1);}
+    catch(error){fb.ShowPopupMessage(tr('Unable to open the containing folder.'),'HiFoo');}
+}
+
 function drawAudioDetails(gr,track,x,top,w,bottom) {
     const audio=playbackAudioInfo(track);
     const diagramWidth=px(48);
@@ -1116,7 +1202,7 @@ function drawAudioDetails(gr,track,x,top,w,bottom) {
         if (audio.carrier) area('ac3CarrierInfo',diagramX,diagramY,diagramWidth,diagramHeight,()=>{});
     }
     const rate=audio.rate>0?(audio.rate/1000).toLocaleString(systemLocale)+' kHz':'';
-    const size=value(track,'[%filesize_natural%]');
+    const size=displayFileSize(track);
     const badge=audioBadge(audio.codec,track.Path);
     const fields=[rate,audio.bits?audio.bits+' bit':'',size].filter(Boolean);
     const fontFace=font(11,false), separator=px(9);
