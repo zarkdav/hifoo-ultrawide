@@ -47,6 +47,7 @@ const frenchLabels = {
   "Remove selected tracks": "Retirer les morceaux s\u00e9lectionn\u00e9s",
   "Open containing folder": "Ouvrir le dossier du fichier",
   "Audio file size": "Taille du fichier audio",
+  "Duration": "Dur\u00e9e",
   "Remove track from playlist": "Retirer le morceau de la liste",
   "New playlist from selection": "Nouvelle liste depuis la s\u00e9lection",
   "Add to playlist": "Ajouter \u00e0 la liste",

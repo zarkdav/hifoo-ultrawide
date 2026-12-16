@@ -592,7 +592,7 @@ function trackInfoSections(handle) {
             ['Codec','[%codec%]'],[tr("Profile"),'[%codec_profile%]'],[tr("Container"),'$upper($ext(%path%))'],
             [tr("Bitrate"),'[%bitrate% kb/s]'],[tr("Sample rate"),'[%samplerate% Hz]'],
             [tr("Channels"),'[%channels%]'],[tr("Bit depth"),'[%bitspersample% bits]'],
-            [tr(/\.cue$/i.test(handle.Path)?'Audio file size':'File size'),()=>displayFileSize(handle)],['Dur\xe9e','[%length%]'],[tr("File"),'[%path%]', 'file']]],
+            [tr(/\.cue$/i.test(handle.Path)?'Audio file size':'File size'),()=>displayFileSize(handle)],[tr('Duration'),'[%length%]'],[tr("File"),'[%path%]', 'file']]],
         [tr("Playback history and ReplayGain"),[
             [tr("Play count"),'[$if2(%play_counter%,%play_count%)]'],[tr("First played"),'[%first_played%]'],
             [tr("Last played"),'[%last_played%]'],[tr("Album gain"),'[%replaygain_album_gain%]'],
