@@ -21,7 +21,7 @@ The tested configuration is foobar2000 **2.1.6 x86**, Columns UI **2.1.0**, Spid
 
 - **Library:** expand the tree using its toggles; double-click a concrete artist, album, folder or track to populate the dedicated Library playlist (a track also starts playback). This is a generated selection view. HiFoo blocks manual imports and removal in that view, while still allowing sorting, reordering and copying tracks out to ordinary playlists. The theme does not install a persistent native playlist lock.
 - **Playlists:** click `+` to create a playlist, click an inactive playlist to activate it, and click its active name to edit it (Enter saves, Esc cancels). Drag playlist rows to reorder them. Click `×` beside an ordinary playlist to remove the playlist, with confirmation.
-- **Tracks:** drag a track onto an ordinary playlist in the Playlists tab, or right-click and choose **Add to playlist**, including **New playlist from selection**. Explorer files can also be dropped into an ordinary playlist or onto its name in the Playlists tab. Remove selected entries from an ordinary playlist with Delete or **Remove track from playlist**. This does not delete the music file.
+- **Tracks:** Ctrl-click toggles tracks, Shift-click selects a range, and Ctrl+A selects all tracks while working in the playlist pane. Drag the selection to reorder it, or drag it onto an ordinary playlist in the Playlists tab, or right-click and choose **Add to playlist**, including **New playlist from selection**. Explorer files can also be dropped into an ordinary playlist or onto its name in the Playlists tab. Remove selected entries from an ordinary playlist with Delete or the remove command in the track menu. The track menu also offers **Open containing folder**. For external CUE tracks, the theme reports the size of the referenced audio file, not the CUE sheet. This does not delete the music file.
 - Locked playlists and autoplaylists are not valid manual import destinations. The reserved Library playlist cannot be renamed or removed through the theme's own controls.
 
 The playlist routing/protection regression test can be run with `node tests/playlist-ux.cjs` (mocked foobar2000 playlist manager).
@@ -105,6 +105,21 @@ Ryan Geiss provides downloads on the [original MilkDrop homepage](https://www.ge
 6. Add your own music folders under **Preferences → Media Library**. Configure the usual album art filename patterns under Display → Album art and select your audio output under Playback → Output.
 
 For a separate build, run `.\Build.ps1`. The native binaries are created under `build\`. Run the installer with `-SkipBuild -BuildDirectory <path>` to reuse binaries already built from this repository.
+
+### Experimental native meters on x86
+
+Install Python 3 and the two SDKs listed in [the native component guide](native-meters/README.md). Close the target portable player and run:
+
+```powershell
+.\Install.ps1 -Target 'C:\Portable\Foobar2000' `
+    -HiFooImages 'C:\Extracted-HiFoo\skins\hifoo\images' `
+    -NativeMeters -FoobarSdkRoot 'C:\SDK\foobar2000' `
+    -ColumnsSdkRoot 'C:\SDK\foobar2000\columns_ui-sdk'
+```
+
+In Columns UI preferences, export your current layout as a backup. Import `profile\hifoo-ultrawide\HiFoo-Native-Meters.fcl`, then activate **HiFoo Ultrawide - Native Meters** under **Layout**. The generated layout loads the theme from the portable profile and includes the four native panels. Import can replace the existing list of Columns UI presets, so keep the export if you want to restore the previous layout.
+
+This installer option leaves the profile database untouched. For MilkDrop controls and Smoke 1998, enable remote control and set the preset directory to `%fb2k_profile_path%\milkdrop2\presets\HiFoo Smoke\` in MilkDrop preferences. Restart foobar2000 after enabling remote control.
 
 ## MilkDrop and usage
 

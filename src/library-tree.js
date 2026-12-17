@@ -18,8 +18,7 @@ function indexLibraryTree(items,done) {
         '[%title%]','[%tracknumber%]','[%date%]','[$if2(%play_counter%,%play_count%)]','[%last_played%]','[%discnumber%]'].join('$char(31)');
     const tf=format(expression);let at=0,maxBatchMs=0,lastProgress=0;
     libraryIndexProgress={at:0,total};
-    function step() {
-        if(generation!==libraryIndexGeneration)return;
+    function indexBatch() {
         const started=Date.now(),end=Math.min(total,at+48),batch=[];
         for(let i=at;i<end;i++)batch.push(items[i]);
         if(batch.length) {
@@ -35,10 +34,18 @@ function indexLibraryTree(items,done) {
                     sortFields:[artist||'',date||'',album||'',disc||'',number||'',title||parts[parts.length-1]||'']});
             });
         }
-        at=end;maxBatchMs=Math.max(maxBatchMs,Date.now()-started);libraryIndexProgress={at,total};
+        at=end;maxBatchMs=Math.max(maxBatchMs,Date.now()-started);
+    }
+    function step() {
+        if(generation!==libraryIndexGeneration)return;
+        const deadline=Date.now()+8;
+        do {
+            indexBatch();
+        } while(at<total && Date.now()<deadline);
+        libraryIndexProgress={at,total};
         if(at<total) {
             if(Date.now()-lastProgress>250){lastProgress=Date.now();window.Repaint();}
-            // Yield to the foobar2000 UI thread after every small metadata batch.
+            // Yield after a short time slice, rather than after each metadata batch.
             setTimeout(step,1);return;
         }
         result.sort(compareLibraryTracks);
@@ -170,7 +177,7 @@ function drawLibrary(gr,x,y,w,h) {
             area('treeToggle'+i,indent,yy,px(19),row,()=>{
                 if(open)expandedTree.delete(node.id);else expandedTree.add(node.id);
                 rebuildLibraryTree();window.Repaint();
-            });
+            }).libraryNode=depth>1?node:null;
         }
         const suffix=node.count===undefined?'':' ('+node.count+')';
         text(gr,node.label+suffix,16,indent+px(21),yy,x+w-pad-indent-px(21),row,
@@ -184,7 +191,7 @@ function drawLibrary(gr,x,y,w,h) {
                 if(expandedTree.has(node.id))expandedTree.delete(node.id);else expandedTree.add(node.id);
                 rebuildLibraryTree();window.Repaint();
             }else openTreeSelection(node,!branch);
-        });
+        }).libraryNode=depth>1?node:null;
     });
     drawPaneScrollbar(gr,'scrollLibrary',x,y,fullWidth,h-searchH,visibleTree.length,shown,albumOffset,v=>{albumOffset=v;});
     const controlsX=x+w-pad-px(40);

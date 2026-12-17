@@ -1,9 +1,12 @@
-﻿param(
+param(
     [Parameter(Mandatory=$true)][string]$Target,
     [Parameter(Mandatory=$true)][string]$HiFooImages,
     [string]$SmokeCollection,
     [string]$BuildDirectory=(Join-Path $PSScriptRoot 'build'),
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$NativeMeters,
+    [string]$FoobarSdkRoot,
+    [string]$ColumnsSdkRoot
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath $Target).Path
@@ -40,10 +43,24 @@ foreach($asset in $assetPaths){
         throw "Missing original HiFoo image: $asset. Supply the extracted skins\hifoo\images folder."
     }
 }
+if($NativeMeters -and -not $SkipBuild -and (-not $FoobarSdkRoot -or -not $ColumnsSdkRoot)){
+    throw 'Supply -FoobarSdkRoot and -ColumnsSdkRoot to build the native visualizer.'
+}
+if($NativeMeters){$python=(Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source}
 if(-not $SkipBuild){& (Join-Path $PSScriptRoot 'Build.ps1') -OutputDirectory $BuildDirectory}
 $build=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $source=Join-Path $PSScriptRoot 'src'
 $jobs=[ordered]@{}
+if($NativeMeters){
+    if(-not $SkipBuild){
+        & (Join-Path $PSScriptRoot 'native-meters\Build-NativeMeters.ps1') -FoobarSdkRoot $FoobarSdkRoot -ColumnsSdkRoot $ColumnsSdkRoot -OutputDirectory $build
+    }
+    $layout=Join-Path $build 'HiFoo-Native-Meters.fcl'
+    & $python (Join-Path $PSScriptRoot 'native-meters\Build-ColumnsUILayout.py') $layout
+    if($LASTEXITCODE -ne 0){throw 'Could not generate the HiFoo Columns UI layout.'}
+    $jobs['user-components\foo_vis_hifoo\foo_vis_hifoo.dll']=Join-Path $build 'foo_vis_hifoo.dll'
+    $jobs['hifoo-ultrawide\HiFoo-Native-Meters.fcl']=$layout
+}
 foreach($file in 'hifoo-theme.js','hifoo-controls.js','hifoo-milkdrop.js','library-tree.js','localization.js','brainz.js'){
     $jobs["hifoo-ultrawide\$file"]=Join-Path $source $file
 }
@@ -93,7 +110,7 @@ try {
         Copy-Item -LiteralPath $jobs[$rel] -Destination $dest -Force
         $installed+=$rel
     }
-    & (Join-Path $PSScriptRoot 'Configure-MilkDrop.ps1') -Database $db
+    if(-not $NativeMeters){& (Join-Path $PSScriptRoot 'Configure-MilkDrop.ps1') -Database $db}
 } catch {
     foreach($rel in $installed){
         $dest=Join-Path $profile $rel
@@ -104,5 +121,9 @@ try {
     throw
 }
 Write-Host "HiFoo installed. Backup: $backup"
-Write-Host "Open foobar2000, install one full-size Spider Monkey Panel in Columns UI, and configure its script as shown in README.md."
+if($NativeMeters){
+    Write-Host "Import the layout from profile\hifoo-ultrawide\HiFoo-Native-Meters.fcl in Columns UI and select HiFoo Ultrawide - Native Meters. See README.md."
+} else {
+    Write-Host "Open foobar2000, install one full-size Spider Monkey Panel in Columns UI, and configure its script as shown in README.md."
+}
 

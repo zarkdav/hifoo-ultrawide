@@ -6,6 +6,33 @@ const color = {
 include(fb.ProfilePath + 'hifoo-ultrawide\\localization.js');
 const COVER=0, TRACK_INFO=1, BIOGRAPHY=2, LYRICS=3, LIBRARY=4, PLAYLISTS=5, QUEUE=6;
 const tabs = [tr("Cover"),tr("Track info"),'Bio',tr("Lyrics"),tr("Library"),tr("Playlists"),tr("Queue")];
+const useNativeMeters=window.GetProperty('HiFoo: Use native meters',false);
+const nativeMeterDirectory=fb.ProfilePath+'native-meter-layout';
+const nativeMeterGeometryFile=nativeMeterDirectory+'\\geometry-'+window.ID+'.txt';
+let nativeMeterGeometry='';
+const nativeRefreshRates=[20,30,60,100,200];
+let nativeRefreshRate=window.GetProperty('HiFoo: Native meter refresh rate',60);
+if (!nativeRefreshRates.includes(nativeRefreshRate)) nativeRefreshRate=60;
+function placeNativeMeters(plot,vu) {
+    if (!useNativeMeters) return;
+    const mode=plot || vu ? (visualMode===3?2:visualMode===2?4:visualMode) : -1;
+    const bounds=region=>region?[region.x,region.y,region.w,region.h].map(Math.round):[0,0,0,0];
+    const geometry=[mode,...bounds(plot),...bounds(vu),Math.round(unit*10000),nativeRefreshRate].join(',');
+    if (geometry===nativeMeterGeometry) return;
+    try {
+        const files=new ActiveXObject('Scripting.FileSystemObject');
+        if (!files.FolderExists(nativeMeterDirectory)) files.CreateFolder(nativeMeterDirectory);
+        utils.WriteTextFile(nativeMeterGeometryFile,geometry);
+        nativeMeterGeometry=geometry;
+    } catch (error) { console.log('HiFoo native meters: '+error); }
+}
+function on_script_unload() {
+    if (!useNativeMeters) return;
+    try {
+        const files=new ActiveXObject('Scripting.FileSystemObject');
+        if (files.FileExists(nativeMeterGeometryFile)) files.DeleteFile(nativeMeterGeometryFile);
+    } catch (error) {}
+}
 const spectrumPath = fb.ProfilePath + 'hifoo-ultrawide\\';
 // Audio telemetry is transient, not part of the portable profile. Keeping it
 // on the local system drive avoids high-frequency I/O on mapped/network disks.
@@ -77,9 +104,18 @@ function layoutVisuals() {
 function chooseVisual(event) {
     const menu = window.CreatePopupMenu();
     visualSelectorOrder.forEach(mode => menu.AppendMenuItem(mode===visualMode?8:0,mode+1,visualNames[mode]));
+    if (useNativeMeters) {
+        const rates=window.CreatePopupMenu();
+        nativeRefreshRates.forEach((rate,index)=>rates.AppendMenuItem(rate===nativeRefreshRate?8:0,index+10,rate+' Hz'));
+        menu.AppendMenuSeparator();
+        rates.AppendTo(menu,0,tr('Refresh rate limit'));
+    }
     const selected = menu.TrackPopupMenu(event.x,event.y);
-    if (selected <= 0) return;
-    setVisualMode(selected - 1);
+    if (useNativeMeters && selected>=10 && selected<10+nativeRefreshRates.length) {
+        nativeRefreshRate=nativeRefreshRates[selected-10];
+        window.SetProperty('HiFoo: Native meter refresh rate',nativeRefreshRate);
+        placeNativeMeters(visualPlotBounds,vuMeterBounds);
+    } else if (selected>0 && selected<=visualNames.length) setVisualMode(selected-1);
 }
 function setVisualMode(index) {
     visualMode = (index + visualNames.length) % visualNames.length;
@@ -88,6 +124,7 @@ function setVisualMode(index) {
 }
 
 function layoutSpectrum() {
+    if (useNativeMeters) return;
     if (spectrumRequested || width < 300 || height < 220 || !fb.IsPlaying) return;
     spectrumRequested = true;
     try {
@@ -209,6 +246,7 @@ function repaintMeterRegions(regions) {
     window.RepaintRect(x,y,right-x,bottom-y);
 }
 function startSpectrum() {
+    if (useNativeMeters) return;
     if (spectrumTimer || !spectrumRequested) return;
     if(!meterIpc.fallback){
         meterIpc.started=Date.now();meterIpc.lastGood=0;resetMeterRequest();
@@ -361,6 +399,76 @@ let libraryFolded=window.GetProperty('HiFoo: Library folded',false);
 let width = 0, height = 0, unit = libraryFolded?window.GetProperty('HiFoo: Folded scale',1):1, areas = [], hover = '', rightTab = LIBRARY;
 let playlist = null, playlistRows = [], listOffset = 0, albumOffset = 0;
 let filter = '', searching = false, picked = null;
+const playlistFind={text:'',query:null,hits:[],index:-1,active:false,caret:0,replace:false,shown:1};
+
+function findInPlaylist(direction=1) {
+    const query=playlistFind.text.trim().toLocaleLowerCase();
+    if (query!==playlistFind.query) {
+        playlistFind.query=query;
+        const words=query.split(/\s+/);
+        playlistFind.hits=[];
+        playlistRows.forEach(([,title,artist,,,album,,albumArtist],index)=>{
+            const haystack=[title,artist,album,albumArtist].join(' ').toLocaleLowerCase();
+            if (query && words.every(word=>haystack.includes(word))) playlistFind.hits.push(index);
+        });
+        playlistFind.index=direction>0?-1:0;
+    }
+    const count=playlistFind.hits.length;
+    if (count) {
+        playlistFind.index=(playlistFind.index+direction+count)%count;
+        const item=playlistFind.hits[playlistFind.index];
+        followPlayingPending=false;
+        if (selectPlaylistTrack(plman.ActivePlaylist,item)) revealPlayingRows(item,playlistFind.shown);
+    }
+    window.Repaint();
+}
+
+function editPlaylistFind(value,remove=0) {
+    const state=playlistFind;
+    if (state.replace) { state.text=''; state.caret=0; state.replace=false; }
+    const start=remove<0?Math.max(0,state.caret-1):state.caret;
+    const end=remove>0?state.caret+1:state.caret;
+    state.text=state.text.slice(0,start)+value+state.text.slice(end);
+    state.caret=start+value.length;
+    state.query=null;
+    window.Repaint();
+}
+
+function focusPlaylistFind() {
+    playlistFind.active=true;
+    playlistFind.caret=playlistFind.text.length;
+    playlistFind.replace=false;
+    searching=false;
+    window.Repaint();
+}
+
+function drawPlaylistFind(gr,x,y,w,h) {
+    if (w<px(95)) return;
+    const state=playlistFind, buttonW=px(33), fieldW=w-buttonW-px(3), inset=px(7);
+    box(gr,x,y,fieldW,h,state.active?0xff263846:color.stripe);
+    const count=state.query?(state.hits.length?state.index+1:0)+'/'+state.hits.length:'';
+    const countW=count?gr.CalcTextWidth(count,font(11,false))+inset:0;
+    const textW=fieldW-2*inset-countW;
+    let start=0;
+    if (state.active && state.text) {
+        while (start<state.caret && gr.CalcTextWidth(state.text.slice(start,state.caret),font(13,false))>=textW) start++;
+    }
+    if (state.active && state.replace && state.text) box(gr,x+inset,y+px(3),textW,h-px(6),0xff385163);
+    text(gr,state.text?state.text.slice(start):tr('Find in playlist'),13,x+inset,y,textW,h,
+        {color:state.text?color.text:color.muted});
+    if (count) text(gr,count,11,x+fieldW-countW-inset,y,countW,h,{align:'right',color:color.muted});
+    if (state.active && !state.replace) {
+        const caretX=x+inset+gr.CalcTextWidth(state.text.slice(start,state.caret),font(13,false));
+        if (caretX<x+inset+textW) box(gr,caretX,y+px(5),px(1),Math.max(1,h-px(10)),color.accent);
+    }
+    const bx=x+w-buttonW;
+    box(gr,bx,y,buttonW,h,hover==='playlistFindGo'?0xff385163:color.stripe);
+    const cx=bx+Math.floor(buttonW/2)-px(2), cy=y+Math.floor(h/2)-px(2), radius=px(5);
+    gr.DrawEllipse(cx-radius,cy-radius,2*radius,2*radius,Math.max(1,px(1)),color.accent);
+    gr.DrawLine(cx+px(4),cy+px(4),cx+px(8),cy+px(8),Math.max(1,px(1)),color.accent);
+    area('playlistFind',x,y,fieldW,h,focusPlaylistFind);
+    area('playlistFindGo',bx,y,buttonW,h,()=>{focusPlaylistFind();findInPlaylist();});
+}
 let details = null, cover = null, coverRequest = 0, lyricsOffset = 0, lyricsLayout = null;
 let trackPane = null, rightPane = null, lastMouseRight = false;
 let volumeKnob = null, draggingVolume = false;
@@ -416,7 +524,9 @@ function drawTrackHeading(gr,track,x,y,w,emptyTitle) {
     if (context) text(gr,context,11,x,y+px(25),w,px(15),{color:color.accent});
 }
 function area(id, x, y, w, h, click, doubleClick) {
-    areas.push({id, x, y, w, h, click, doubleClick});
+    const hit={id, x, y, w, h, click, doubleClick};
+    areas.push(hit);
+    return hit;
 }
 function contains(rect, x, y) {
     return rect && x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
@@ -460,6 +570,7 @@ function on_size() {
 }
 
 function loadPlaylist() {
+    playlistFind.query=null;
     const index = plman.ActivePlaylist;
     playlist = index >= 0 ? plman.GetPlaylistItems(index) : null;
     const expression = [
@@ -666,19 +777,20 @@ function drawTop(gr) {
     const visualY=top+px(42), visualH=px(76);
     if (plotWidth>0) {
         visualPlotBounds={x:plotX,y:visualY,w:plotWidth,h:visualH};
-        if (visualMode===0) drawSpectrum(gr,plotX,visualY,plotWidth,visualH);
-        if (visualMode===1) drawWaterfall(gr,plotX,visualY,plotWidth,visualH);
+        if (!useNativeMeters && visualMode===0) drawSpectrum(gr,plotX,visualY,plotWidth,visualH);
+        if (!useNativeMeters && visualMode===1) drawWaterfall(gr,plotX,visualY,plotWidth,visualH);
         if (visualMode===2) {
             box(gr,plotX,visualY,plotWidth,visualH,0xff000000);
             if (milkStatus.startsWith('window-unavailable')) text(gr,'MilkDrop unavailable',13,plotX,visualY,plotWidth,visualH,{align:'center',color:color.muted});
         }
-        if (visualMode===3) drawMirroredMeter(gr,plotX,visualY,plotWidth,visualH,peakLevels,false,heldPeaks);
+        if (!useNativeMeters && visualMode===3) drawMirroredMeter(gr,plotX,visualY,plotWidth,visualH,peakLevels,false,heldPeaks);
         if (visualMode!==2) area('visualPlot',plotX,visualY,plotWidth,visualH,()=>cycleVisual(1));
     }
     updateMilkRect(plotWidth>0?[plotX,visualY,plotWidth,visualH]:null);
     const loopY=visualY+visualH+px(10);
     const audioX=face.right+px(7);
     drawAudioDetails(gr,now,audioX,top,width-audioX-px(8),bandY);
+    placeNativeMeters(visualPlotBounds,vuMeterBounds);
     const seekX=plotX, seekW=plotWidth, seekY=loopY+px(4);
     if (seekW>px(45)) {
         const timeY=seekY-px(7), orderW=px(31), separatorW=px(12);
@@ -742,6 +854,7 @@ function drawPlaylist(gr, bounds) {
     const controlsH=h>=heading+px(30)?px(30):0;
     const listH=Math.max(0,h-heading-controlsH);
     const shown=Math.floor(listH/row);
+    playlistFind.shown=Math.max(1,shown);
     if (followPlayingPending && shown>0) {
         followPlayingPending=false;
         if (playing.IsValid && playing.PlaylistIndex===index) revealPlayingRows(playing.PlaylistItemIndex,shown);
@@ -812,6 +925,7 @@ function drawPlaylist(gr, bounds) {
     box(gr,x,controlsY,w,px(1),color.line);
     [['\u266b',showNowPlaying],['+',() => setGroups(false)],['\u2212',() => setGroups(true)]].forEach(([name,action],i) =>
         button(gr,'groupAction'+i,name,x+px(14+i*32),controlsY,px(30),controlsH,action,false));
+    drawPlaylistFind(gr,x+px(113),controlsY+px(3),w-px(122),controlsH-px(5));
 }
 function drawWoodControls(gr,y,h) {
     const center=Math.round(width/2), triangle=libraryFolded?[center-px(6),y+px(8),center+px(6),y+px(8),center,y+px(15)]:
@@ -956,8 +1070,8 @@ function renderPanel(gr) {
     visualPlotBounds=null;
     areas = [];
     box(gr, 0, 0, width, height, color.bg);
-    if (miniPlayer) { updateMilkRect(null); drawMini(gr); return; }
-    if (width < 300 || (!libraryFolded && height < 220)) {updateMilkRect(null); return;}
+    if (miniPlayer) { placeNativeMeters(null,null); updateMilkRect(null); drawMini(gr); return; }
+    if (width < 300 || (!libraryFolded && height < 220)) {placeNativeMeters(null,null); updateMilkRect(null); return;}
     let head=drawTop(gr);
     if (equalizerExpanded && !libraryFolded) head+=drawEqualizerPanel(gr,head);
     const gap=px(12);
@@ -1008,6 +1122,10 @@ function on_mouse_lbtn_down(x, y) {
     if (areas.some(a => a.id === 'resizeWindow' && contains(a,x,y))) { nativeAction('resize'); return; }
     if (areas.some(a => a.id === 'dragWindow' && contains(a,x,y))) { nativeAction('drag'); return; }
     const hit=areas.find(a => contains(a,x,y));
+    if (playlistFind.active && (!hit || !hit.id.startsWith('playlistFind'))) {
+        playlistFind.active=false;
+        window.Repaint();
+    }
     if (hit && hit.id.startsWith('scroll')) { hit.click({x,y}); return; }
     if (hit && isReliefButton(hit.id)) {
         pressedButton=hover=hit.id;
@@ -1144,7 +1262,8 @@ function on_mouse_rbtn_up(x,y) {
         return true;
     }
     const hit=areas.find(a => contains(a,x,y));
-    if (hit && (hit.id==='visualPlot' || hit.id.startsWith('visualSelector'))) {
+    if ((hit && (hit.id==='visualPlot' || hit.id.startsWith('visualSelector'))) ||
+        (useNativeMeters && vuMeterBounds && contains(vuMeterBounds,x,y))) {
         chooseVisual({x,y});
         return true;
     }
@@ -1159,7 +1278,7 @@ function on_mouse_rbtn_up(x,y) {
     } else if (rightTab===PLAYLISTS && contains(rightPane,x,y)) {
         const row=areas.find(a => /^playlistRow\d+$/.test(a.id) && contains(a,x,y));
         if (row) showPlaylistMenu(x,y,Number(row.id.slice(11)));
-    } else if (rightTab===LIBRARY && contains(rightPane,x,y)) showLibraryMenu({x,y});
+    } else if (rightTab===LIBRARY && contains(rightPane,x,y)) showLibraryMenu({x,y},hit && hit.libraryNode);
     return true;
 }
 function on_mouse_lbtn_dblclk(x, y) {
@@ -1188,6 +1307,10 @@ function on_mouse_wheel(step) {
     window.Repaint();
 }
 function on_char(code) {
+    if (playlistFind.active) {
+        if (code>=32) editPlaylistFind(String.fromCharCode(code));
+        return;
+    }
     if (playlistEdit && rightTab===PLAYLISTS) {
         if (code>=32) {
             playlistEdit.text=(playlistEdit.replace?'':playlistEdit.text)+String.fromCharCode(code);
@@ -1199,6 +1322,26 @@ function on_char(code) {
     if (searching && code >= 32) { filter += String.fromCharCode(code); applyFilter(); }
 }
 function on_key_down(key) {
+    const ctrl=utils.IsKeyPressed(0x11);
+    if (ctrl && key===70 && trackPane) { focusPlaylistFind();return; }
+    if (playlistFind.active) {
+        const state=playlistFind;
+        if (key===13 || key===40 || key===38) findInPlaylist(key===38 || utils.IsKeyPressed(0x10)?-1:1);
+        else if (key===8 || key===46) editPlaylistFind('',key===8?-1:1);
+        else if (key===27) { state.active=false;window.Repaint(); }
+        else if (ctrl && key===65) { state.replace=true;window.Repaint(); }
+        else if (ctrl && key===86) {
+            try {
+                const clipboard=new ActiveXObject('htmlfile').parentWindow.clipboardData.getData('Text');
+                if (clipboard) editPlaylistFind(clipboard.replace(/[\r\n]+/g,' '));
+            } catch (error) {}
+        } else if ([35,36,37,39].includes(key)) {
+            state.replace=false;
+            state.caret=key===35?state.text.length:key===36?0:clamp(state.caret+(key===37?-1:1),0,state.text.length);
+            window.Repaint();
+        }
+        return;
+    }
     if (playlistEdit && rightTab===PLAYLISTS) {
         if (key===8) {
             playlistEdit.text=playlistEdit.replace?'':playlistEdit.text.slice(0,-1);

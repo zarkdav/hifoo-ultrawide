@@ -921,13 +921,34 @@ function refreshLibraryMatches() {
         if (match) libraryMatches.add(track.key);
     });
 }
-function showLibraryMenu(event) {
+function libraryFolderTargets(node) {
+    const folders=new Map();
+    for (const {handle} of node.tracks) {
+        const path=cueBackingFile(handle)||handle.Path;
+        if (!isLocalAudioPath(path)) continue;
+        const folder=path.slice(0,path.lastIndexOf('\\')+1);
+        const key=folder.toLocaleLowerCase();
+        if (!folders.has(key)) folders.set(key,{folder,handle});
+    }
+    return Array.from(folders.values()).sort((a,b)=>a.folder.localeCompare(b.folder,systemLocale,{numeric:true}));
+}
+function showLibraryMenu(event,node) {
     const menu=window.CreatePopupMenu(), filters=window.CreatePopupMenu();
+    const firstFolderId=100;
+    const targets=node?libraryFolderTargets(node):[];
+    if (targets.length===1) menu.AppendMenuItem(0,firstFolderId,tr('Open containing folder'));
+    if (targets.length>1) {
+        const folders=window.CreatePopupMenu();
+        targets.forEach(({folder},index)=>folders.AppendMenuItem(0,firstFolderId+index,folder.replace(/&/g,'&&')));
+        folders.AppendTo(menu,0,tr('Open containing folder'));
+    }
+    if (targets.length) menu.AppendMenuSeparator();
     libraryPresets.forEach((label,i)=>filters.AppendMenuItem(i===libraryPreset?8:0,20+i,tr(label)));
     filters.AppendTo(menu,0,tr('Quick search'));
     menu.AppendMenuItem(0,40,tr('Clear search'));
-    const id=menu.TrackPopupMenu(event.x,event.y);
-    if (id>=20 && id<20+libraryPresets.length) {
+    const id=node?trackPlaylistPopup(menu,event.x,event.y,'library'):menu.TrackPopupMenu(event.x,event.y);
+    if (id>=firstFolderId && id<firstFolderId+targets.length) openContainingFolder(targets[id-firstFolderId].handle);
+    else if (id>=20 && id<20+libraryPresets.length) {
         libraryPreset=id-20;refreshLibraryMatches();applyFilter();
     } else if (id===40) {filter='';librarySearchField=null;libraryPreset=0;refreshLibraryMatches();applyFilter();}
 }
@@ -1189,7 +1210,7 @@ function drawAudioDetails(gr,track,x,top,w,bottom) {
     const y=meterY+meterH+meterGap;
     const inset=px(7);
     vuMeterBounds={x:x+inset,y:meterY,w:Math.max(0,w-2*inset),h:meterH};
-    drawMirroredMeter(gr,vuMeterBounds.x,meterY,vuMeterBounds.w,meterH,vuLevels,true);
+    if (!useNativeMeters) drawMirroredMeter(gr,vuMeterBounds.x,meterY,vuMeterBounds.w,meterH,vuLevels,true);
     const volume=volumeLabel();
     const volumeWidth=gr.CalcTextWidth(volume,font(26,false))+px(4);
     const groupWidth=volumeWidth+(speakers.length?diagramWidth+px(9):0);

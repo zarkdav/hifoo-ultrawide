@@ -1,4 +1,5 @@
 const frenchLabels = {
+  "Find in playlist": "Chercher dans la liste",
   "Wikipedia unavailable. Retry": "Wikipédia indisponible. Réessayer",
   "No Wikipedia article found for this album.": "Aucun article Wikipédia trouvé pour cet album.",
   "Loop start": "Début de boucle",
