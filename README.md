@@ -6,6 +6,10 @@ An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from
 
 *Screenshot of the running theme using generated demo audio and original demo album artwork.*
 
+## Install the v0.1 release
+
+Download the x64 installation ZIP from [Releases](https://github.com/zarkdav/hifoo-ultrawide/releases). The ZIP contains the compiled HiFoo component and a ready-to-import Columns UI layout. See [Installing JSplitter x64 with prebuilt files](#installing-jsplitter-x64-with-prebuilt-files). The original HiFoo images are imported locally from the copy you provide.
+
 ## Features
 
 - Responsive interface with full-size, folded and mini-player modes.
@@ -15,7 +19,7 @@ An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from
 - English UI and French localization, with system-language selection.
 - Original MilkDrop preset **Smoke 1998**.
 
-The tested configuration is foobar2000 **2.1.6 x86**, Columns UI **2.1.0**, Spider Monkey Panel **1.6.1** and MilkDrop **0.10.5** on Windows 11. Later component versions and x64/ARM64 foobar2000 have not been validated. The native audio analyzer uses Windows process-loopback capture.
+The tested configuration is foobar2000 **2.1.6 x86**, Columns UI **2.1.0**, Spider Monkey Panel **1.6.1** and MilkDrop **0.10.5** on Windows 11. Later component versions and x64/ARM64 foobar2000 have not been validated as complete installations. The standard setup uses Windows process-loopback capture. The experimental native meters use the foobar2000 SDK visualization stream. Exclusive-mode output still needs runtime validation.
 
 ### Playlist and library controls
 
@@ -93,7 +97,7 @@ Ryan Geiss provides downloads on the [original MilkDrop homepage](https://www.ge
        -SmokeCollection 'C:\MilkDropPresets\Smoke Collection'
    ```
 
-   Omit `-SmokeCollection` if you only want Smoke 1998. The installer also detects an existing `profile\milkdrop2\presets\Smoke Collection` folder. The build compiles the original helpers, installs the theme in `profile\hifoo-ultrawide`, imports the provided images and presets, and configures the tested MilkDrop preferences. Existing files that are replaced and the target's configuration database are backed up in `HiFoo-backups`.
+   Omit `-SmokeCollection` if you only want Smoke 1998. The installer also detects an existing `profile\milkdrop2\presets\Smoke Collection` folder. The build compiles the original helpers, installs the theme in `profile\hifoo-ultrawide`, imports the provided images and presets, and leaves MilkDrop preferences to foobar2000. Replaced files are backed up under `HiFoo-backups` in the profile.
 
 4. In foobar2000, go to **Preferences → Display → Columns UI → Layout**. Create a layout preset containing a single **Spider Monkey Panel** covering the player content. Remove other panels and toolbars from this layout, since HiFoo draws its own menu and transport. Apply the layout.
 5. Right-click the Spider Monkey Panel, open **Configure panel**, and use the file script source to load `profile\hifoo-ultrawide\hifoo-theme.js`. Choose a path relative to the foobar2000 profile where available. Alternatively use the text script source with this portable loader:
@@ -117,16 +121,38 @@ Install Python 3 and the two SDKs listed in [the native component guide](native-
     -ColumnsSdkRoot 'C:\SDK\foobar2000\columns_ui-sdk'
 ```
 
-In Columns UI preferences, export your current layout as a backup. Import `profile\hifoo-ultrawide\HiFoo-Native-Meters.fcl`, then activate **HiFoo Ultrawide - Native Meters** under **Layout**. The generated layout loads the theme from the portable profile and includes the four native panels. Import can replace the existing list of Columns UI presets, so keep the export if you want to restore the previous layout.
+In Columns UI preferences, export your current layout as a backup. Import `profile\hifoo-ultrawide\HiFoo-Native-Meters.fcl`, then activate **HiFoo Ultrawide - Native Meters** under **Layout**. Under **Layout → Misc**, set **Divider width** to **0** so the hidden meter containers leave no strip below the theme. Import can replace the existing list of Columns UI presets, so keep the export if you want to restore the previous layout.
 
-This installer option leaves the profile database untouched. For MilkDrop controls and Smoke 1998, enable remote control and set the preset directory to `%fb2k_profile_path%\milkdrop2\presets\HiFoo Smoke\` in MilkDrop preferences. Restart foobar2000 after enabling remote control.
+The installer leaves the profile database untouched. Configure MilkDrop in foobar2000 as described below.
+
+### Installing JSplitter x64 with prebuilt files
+
+Install Columns UI, JSplitter 4.4.8 and the complete MilkDrop 0.10.6-rc1 package through foobar2000. Start foobar2000 once, select Columns UI, then close it. Pass the directory containing `foobar2000.exe` as `-Target`. The installer uses the player's `profile` folder for a portable installation or `%APPDATA%\foobar2000-v2` for a standard installation. Use `-ProfileDirectory` if foobar2000 uses another profile location.
+
+With a matching prebuilt x64 DLL and Columns UI layout generated for JSplitter and MilkDrop RC1, run:
+
+```powershell
+.\Install.ps1 -Target 'C:\Foobar2000' -HiFooImages 'C:\HiFoo\skins\hifoo\images' `
+    -NativeMeters -JSplitter -SkipBuild -BuildDirectory .\prebuilt `
+    -PrebuiltLayout .\prebuilt\HiFoo-Native-Meters.fcl
+```
+
+`-BuildDirectory` identifies the folder containing `foo_vis_hifoo.dll`. This route needs only PowerShell. Import the layout from the installed HiFoo folder in Columns UI and configure MilkDrop as described below. The installer backs up replaced theme files under `HiFoo-backups` in the profile. It leaves `config.sqlite` untouched.
+
+### Building JSplitter x64 from source
+
+Use a separate x64 portable installation. Install Columns UI, the complete MilkDrop component package, and [JSplitter 4.4.8](https://github.com/dima-lur/jsplitter/releases/tag/v4.4.8). Select Columns UI. Run the native meters command above with `-JSplitter` and an x64 build directory, for example `-BuildDirectory .\build-x64`. Import the generated FCL as above. Use **View** to hide **Show toolbars**, **Show status bar**, and **Show status pane** if those controls are visible around the theme.
+
+The x64 test used a current Microsoft Visual C++ x64 runtime. With foobar2000 2.1.6's older application-local runtime the test crashed during startup. The x64 smoke test covered loading the JSplitter theme and native spectrum and VU readings with a synthetic stereo WAV. The full decoder stack needs separate validation. The JSplitter layout uses native window controls and updates the standard equalizer through the foobar2000 DSP API. The native panels still need a Default UI port.
+
+The experimental x64 installation with [MilkDrop 0.10.6-rc1](https://www.foobar2000.org/components/view/foo_vis_milk2/release/0.10.6-rc1) and JSplitter deploys no HiFoo helper executables. The generated layout opts in to MilkDrop's [embedding protocol](https://jecassis.github.io/md2-docs/protocol.html). MilkDrop must have **Enable remote control** enabled before the floating instance is opened. Opening the pipe requires a Windows session that permits access to the component's named pipe. End-to-end embedding and fullscreen still need validation on that session. The supported MilkDrop 0.10.5 installation continues to use the previous MilkDrop helper.
 
 ## MilkDrop and usage
 
 - The four visualization selectors on the metal control strip select peak meter, spectrum, spectrogram and MilkDrop.
-- MilkDrop starts with Smoke 1998 locked, and its controls appear beside the now-playing information. Unlock it to select another preset. Fullscreen can be exited with Escape.
-- The installer configures 60 FPS maximum, 120-second automatic interval, 8-second blend time, no beat-triggered hard cuts, startup lock and single-monitor fullscreen.
-- The MilkDrop bridge uses the component's documented named-pipe control protocol when available. Its local fallback uses the component's native file-drop and window handlers. Preset changes in fallback mode may be immediate. The lock handler temporarily sets the renderer thread's Scroll Lock state and restores it afterwards, without sending global keyboard input.
+- In MilkDrop advanced preferences, enable **Enable remote control** and set **Preset Directory** to `%fb2k_profile_path%\milkdrop2\presets\HiFoo Smoke\`. Set the same directory in an existing visualization instance if it has its own saved preset path. Restart foobar2000 after enabling remote control.
+- Set 60 FPS maximum, a 120-second automatic interval, 8-second blend, hard cuts off, startup lock on and single-monitor fullscreen in MilkDrop if you want the HiFoo defaults.
+- HiFoo selects Smoke 1998 when opening the visualizer. The buttons use the documented named-pipe protocol for previous, next, lock and fullscreen. Unlock the preset before navigating. Use Escape to leave fullscreen.
 - If fullscreen exit destroys the visualizer, the bridge recreates it and restores the requested preset and lock state. That case recreates its graphics state.
 
 ## Online data
@@ -149,4 +175,4 @@ Original software in this repository is licensed under the [MIT License](LICENSE
 
 Suggested attribution: "Smoke 1998" by HiFoo-Ultrawide contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-No music files, album covers, playlists, library database, listening history, downloaded biographies, lyrics caches, third-party binaries or personal paths are included. The code and installation scripts create only the new theme folder and targeted MilkDrop preferences; the user selects their own library and audio settings.
+No music files, album covers, playlists, library database, listening history, downloaded biographies, lyrics caches, third-party binaries or personal paths are included. The installer copies theme files and presets. The user selects their own library, audio and MilkDrop settings.

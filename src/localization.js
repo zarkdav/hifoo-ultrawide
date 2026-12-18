@@ -202,6 +202,8 @@ const frenchLabels = {
   "System language": "Langue du syst\u00e8me",
   "English": "Anglais",
   "French": "Fran\u00e7ais",
+  "Cannot connect to MilkDrop remote control": "Connexion au contr\u00f4le distant de MilkDrop impossible",
+  "Waiting for MilkDrop remote control": "En attente du contr\u00f4le distant de MilkDrop",
   "Language (restart required)": "Langue (red\u00e9marrage requis)",
   "Restart": "Red\u00e9marrer",
   "Rename playlist": "Renommer la liste",

@@ -9,7 +9,50 @@ const reviews = (() => {
 const historicalReviews = new Map();
 const biographyCache = new Map();
 
+let foldedWindow=null, miniWindow=null;
+function jsplitterWindowAction(action,size) {
+    const host=fb.Window;
+    if (!host || typeof host.MoveStart!=='function') return false;
+    const bounds=()=>({x:host.X,y:host.Y,w:host.Width,h:host.Height,maximized:host.IsMaximized});
+    const restore=b=>{
+        if (b.maximized) host.Maximize();
+        else host.Move(b.x,b.y,b.w,b.h);
+    };
+    switch(action) {
+    case 'minimize': host.Minimize(); break;
+    case 'close': host.Close(); break;
+    case 'maximize': if (host.IsMaximized) host.Restore(); else host.Maximize(); break;
+    case 'drag': host.MoveStart(); break;
+    case 'resize': requestNativeWindowAction(1); break;
+    case 'fold': {
+        foldedWindow=foldedWindow||bounds();
+        if (host.IsMaximized) host.Restore();
+        host.Move(host.X,host.Y,host.Width,size+Math.max(0,host.Height-window.Height));
+        break;
+    }
+    case 'unfold':
+        if (foldedWindow && foldedWindow.maximized) host.Maximize();
+        else host.Move(host.X,host.Y,host.Width,size||((foldedWindow||bounds()).h));
+        foldedWindow=null;
+        break;
+    case 'mini': {
+        miniWindow=bounds();
+        if (host.IsMaximized) host.Restore();
+        const dpi=window.DPI/96;
+        host.Move(host.X,host.Y,Math.round(340*dpi),Math.round(360*dpi));
+        break;
+    }
+    case 'restore':
+        if (miniWindow) restore(miniWindow);
+        miniWindow=null;
+        break;
+    default: return false;
+    }
+    return true;
+}
+
 function nativeAction(action, size=0) {
+    if (useNativeMeters && jsplitterWindowAction(action,size)) return;
     if (!shell) shell = new ActiveXObject('WScript.Shell');
     let executable='HiFooBridge.exe';
     if (action==='frame') executable='HiFooBridge-Frame.exe';
@@ -327,14 +370,16 @@ function drawAluButtonFace(gr,id,x,y,w,h,active=false,dark=false) {
     if (down) box(gr,x+inset,y+inset,innerW,rim,dark?0x50000000:0x28000000);
     return down?rim:0;
 }
-function drawPanelGlyph(gr,kind,x,y,w,h,shift=0,ink=0xff354b59) {
-    const size=Math.max(1,Math.min(px(20),w-px(4),h-px(4)));
+function drawPanelGlyph(gr,kind,x,y,w,h,shift=0,ink=0xff354b59,glow=0) {
+    const size=Math.max(1,Math.min(px(kind==='mute'?25:20),w-px(4),h-px(4)));
     const scale=size/24, left=x+(w-size)/2+shift, top=y+(h-size)/2+shift;
     const weight=Math.max(1,1.8*scale);
     const line=points=>{
         for(let i=1;i<points.length;i++) {
             const [x0,y0]=points[i-1], [x1,y1]=points[i];
-            gr.DrawLine(left+x0*scale,top+y0*scale,left+x1*scale,top+y1*scale,weight,ink);
+            const segment=[left+x0*scale,top+y0*scale,left+x1*scale,top+y1*scale];
+            if (glow) gr.DrawLine(...segment,weight+px(3),glow);
+            gr.DrawLine(...segment,weight,ink);
         }
     };
     const arc=(cx,cy,r,start,end)=>{
@@ -1076,11 +1121,70 @@ function finishPlaylistDrag(drag,hit,y) {
 const ac3CarrierCache=new Map();
 let ac3ProbeId=0;
 
+// Passed to JSplitter as a self-contained worker function so WAV reads stay off the UI thread.
+function readAc3Carrier(path) {
+    const reader=utils.OpenBinaryReader(path);
+    if (!reader) return null;
+    const bytes=new Uint8Array(Math.min(reader.Length,256*1024));
+    let length=0;
+    try {
+        while (length<bytes.length) {
+            const count=reader.Read(bytes,length,bytes.length-length);
+            if (!count) break;
+            length+=count;
+        }
+    } finally { reader.Close(); }
+    const wave=new DataView(bytes.buffer);
+    if (length<12 || wave.getUint32(0,true)!==0x46464952 || wave.getUint32(8,true)!==0x45564157) return null;
+
+    let pcmStereo=false;
+    for (let chunk=12;chunk+8<=length;) {
+        const type=wave.getUint32(chunk,true), size=wave.getUint32(chunk+4,true);
+        const start=chunk+8, end=start+size;
+        if (type===0x20746d66 && size>=16 && end<=length) {
+            pcmStereo=wave.getUint16(start,true)===1 && wave.getUint16(start+2,true)===2 &&
+                wave.getUint16(start+14,true)===16;
+        } else if (type===0x61746164) {
+            if (!pcmStereo) return null;
+            const limit=Math.min(end,length,start+65536);
+            const rates=[48000,44100,32000], masks=[3,4,3,7,259,263,51,55], counts=[2,1,2,3,3,4,4,5];
+            let previous='';
+            for (let i=start;i+16<=limit;i+=2) {
+                if (wave.getUint32(i,true)!==0x4e1ff872 || (bytes[i+4]&31)!==1 ||
+                    wave.getUint16(i+8,true)!==0x0b77) continue;
+                const rateCode=bytes[i+13]>>6;
+                if (rateCode===3 || (bytes[i+13]&63)>37 || (bytes[i+12]>>3)>10) continue;
+                const mode=bytes[i+15]>>5;
+                let lfeBit=51;
+                if ((mode&1) && mode!==1) lfeBit+=2;
+                if (mode&4) lfeBit+=2;
+                if (mode===2) lfeBit+=2;
+                const lfe=Boolean(bytes[i+8+((lfeBit>>3)^1)] & (128>>(lfeBit%8)));
+                const mask=masks[mode] | (lfe?8:0), rate=rates[rateCode];
+                const signature=rate+'|'+mask;
+                if (signature===previous) return {codec:'AC3',channels:counts[mode]+Number(lfe),rate,bits:'',mask,carrier:true};
+                previous=signature;
+            }
+            return null;
+        }
+        chunk=end+(size&1);
+    }
+    return null;
+}
+
 function findAc3Carrier(track) {
     const path=track.Path;
     if (!/^(?:[a-z]:\\|\\\\).+\.wave?$/i.test(path)) return null;
     if (ac3CarrierCache.has(path)) return ac3CarrierCache.get(path);
     ac3CarrierCache.set(path,null);
+    if (typeof Worker!=='undefined' && typeof Worker.RunAsync==='function' && typeof utils.OpenBinaryReader==='function') {
+        Promise.resolve().then(()=>Worker.RunAsync(readAc3Carrier,path)).then(result=>{
+            if (!result) return;
+            ac3CarrierCache.set(path,result);
+            window.Repaint();
+        }).catch(error=>console.log('HiFoo AC3 probe: '+error));
+        return null;
+    }
     const id=Date.now()*100+(++ac3ProbeId%100);
     const base=spectrumPath+'audio-probe-'+id, request=base+'.request', result=base+'.result';
     let disk;
@@ -1212,12 +1316,14 @@ function drawAudioDetails(gr,track,x,top,w,bottom) {
     vuMeterBounds={x:x+inset,y:meterY,w:Math.max(0,w-2*inset),h:meterH};
     if (!useNativeMeters) drawMirroredMeter(gr,vuMeterBounds.x,meterY,vuMeterBounds.w,meterH,vuLevels,true);
     const volume=volumeLabel();
-    const volumeWidth=gr.CalcTextWidth(volume,font(26,false))+px(4);
-    const groupWidth=volumeWidth+(speakers.length?diagramWidth+px(9):0);
+    const volumeFont=font(26,false);
+    const volumeWidth=Math.max(gr.CalcTextWidth('-100 dB',volumeFont),gr.CalcTextWidth(tr('Mute'),volumeFont))+px(6);
+    const showSpeakers=speakers.length>0 && volumeWidth+diagramWidth+px(9)<=w;
+    const groupWidth=volumeWidth+(showSpeakers?diagramWidth+px(9):0);
     const groupX=x+Math.max(0,Math.floor((w-groupWidth)/2));
     text(gr,volume,26,groupX,y,Math.min(w,volumeWidth),topRow,{align:'center',color:color.accent});
     if (!audio) return;
-    if (speakers.length && groupWidth<=w) {
+    if (showSpeakers) {
         const diagramX=groupX+volumeWidth+px(9), diagramY=y+Math.round((topRow-diagramHeight)/2);
         drawSpeakerLayout(gr,speakers,diagramX,diagramY,diagramWidth);
         if (audio.carrier) area('ac3CarrierInfo',diagramX,diagramY,diagramWidth,diagramHeight,()=>{});
@@ -1277,18 +1383,23 @@ function drawSpeakerLayout(gr,rows,x,y,w) {
         const active=speaker.active, xx=left+j*step, yy=y+i*step;
         box(gr,xx,yy,cell,cell,active?0xff7aabc4:0xff34404a);
         box(gr,xx+1,yy+1,cell-2,cell-2,active?0xff263c49:0xff10161b);
-        if (active) box(gr,xx+px(4),yy+px(4),px(4),px(4),speaker.position==='SUB'?0xff8ca4b4:color.accent);
+        if (active) {
+            box(gr,xx+px(2),yy+px(2),px(8),px(8),0x2966d9fc);
+            box(gr,xx+px(4),yy+px(4),px(4),px(4),speaker.position==='SUB'?0xff8ca4b4:color.accent);
+        }
     }));
 }
 
 const eqFrequencies=['55','77','110','156','220','311','440','622','880','1.2k','1.8k','2.5k','3.5k','5k','7k','10k','14k','20k'];
-const eqStem=spectrumPath+'eq-'+window.ID;
+const useNativeEqualizer=useNativeMeters && Boolean(fb.Window);
+const eqStem=spectrumPath+(useNativeEqualizer?'eq-native-':'eq-')+window.ID;
 let equalizerExpanded=false, eqDrag=null, eqPoll=0, eqData=null, eqPending=false;
 
 function toggleEqualizer() {
     equalizerExpanded=!equalizerExpanded;
     if (!equalizerExpanded) {
         eqDrag=null;
+        if (useNativeEqualizer) requestNativeWindowAction(4);
         if (eqPoll) clearInterval(eqPoll);
         eqPoll=0;
         window.Repaint();
@@ -1299,7 +1410,11 @@ function toggleEqualizer() {
     eqPending=true;
     eqData=null;
     const ready=eqStem+'.ready';
-    let openNative=!disk.FileExists(eqStem+'.txt');
+    let openNative=!useNativeEqualizer && !disk.FileExists(eqStem+'.txt');
+    if (useNativeEqualizer) {
+        if (disk.FileExists(eqStem+'.txt')) disk.DeleteFile(eqStem+'.txt');
+        requestNativeWindowAction(3);
+    }
     if (openNative && !disk.FileExists(ready)) {
         try {
             if (!shell) shell=new ActiveXObject('WScript.Shell');

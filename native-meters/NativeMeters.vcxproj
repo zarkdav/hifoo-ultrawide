@@ -30,11 +30,15 @@
     </ClCompile>
     <Link>
       <GenerateDebugInformation>false</GenerateDebugInformation>
-      <AdditionalDependencies>$(FoobarSdkRoot)\foobar2000\shared\shared-$(Platform).lib;shlwapi.lib;gdi32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(FoobarSdkRoot)\foobar2000\shared\shared-$(Platform).lib;shlwapi.lib;gdi32.lib;user32.lib;comctl32.lib;dwmapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="MilkDropRemote.h" />
+    <ClInclude Include="PlayerEqualizer.h" />
     <ClCompile Include="NativeMeters.cpp" />
+    <ClCompile Include="MilkDropRemote.cpp" />
+    <ClCompile Include="PlayerEqualizer.cpp" />
     <ClCompile Include="$(ColumnsSdkRoot)\ui_extension.cpp" />
     <ClCompile Include="$(ColumnsSdkRoot)\columns_ui.cpp" />
   </ItemGroup>

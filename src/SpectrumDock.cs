@@ -60,14 +60,39 @@ internal static class SpectrumDock
 
     private static void FitPanelToFramelessWindow(IntPtr panel)
     {
+        IntPtr root = GetAncestor(panel, 2);
+        if (root == IntPtr.Zero || (GetWindowLong(root, Style) & 0x00CC0000) != 0) return;
+
         IntPtr host = GetParent(panel);
-        IntPtr root = host == IntPtr.Zero ? IntPtr.Zero : GetParent(host);
-        if (root == IntPtr.Zero || root != GetAncestor(panel, 2) ||
-            (GetWindowLong(root, Style) & 0x00CC0000) != 0) return;
+        if (host == root) return;
+        while (host != IntPtr.Zero)
+        {
+            IntPtr parent = GetParent(host);
+            if (parent == root) break;
+            host = parent;
+        }
+        if (host == IntPtr.Zero) return;
+
         Rect outer, inner;
         if (!GetClientRect(root, out outer) || !GetClientRect(host, out inner) ||
             outer.Right <= 0 || outer.Bottom <= 0 ||
             (outer.Right == inner.Right && outer.Bottom == inner.Bottom)) return;
+
+        Point rootOrigin = new Point(), hostOrigin = new Point();
+        if (!ClientToScreen(root, ref rootOrigin) || !ClientToScreen(host, ref hostOrigin) ||
+            rootOrigin.X != hostOrigin.X || rootOrigin.Y != hostOrigin.Y) return;
+
+        var className = new StringBuilder(80);
+        for (IntPtr child = FindWindowEx(root, IntPtr.Zero, null, null);
+            child != IntPtr.Zero; child = FindWindowEx(root, child, null, null))
+        {
+            if (child == host || !IsWindowVisible(child)) continue;
+            GetClassName(child, className, className.Capacity);
+            string name = className.ToString();
+            if (name == "ReBarWindow32" || name == "msctls_statusbar32" ||
+                name.StartsWith("columns_ui_status_pane", StringComparison.Ordinal)) return;
+        }
+
         SetWindowPos(host, IntPtr.Zero, 0, 0, outer.Right, outer.Bottom, NoZOrder | NoActivate);
     }
 

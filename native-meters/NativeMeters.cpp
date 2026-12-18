@@ -1,5 +1,7 @@
 #include "foobar2000/SDK/foobar2000.h"
 #include "ui_extension.h"
+#include "MilkDropRemote.h"
+#include "PlayerEqualizer.h"
 
 #include <algorithm>
 #include <array>
@@ -18,8 +20,10 @@
 #include <thread>
 #include <vector>
 #include <windowsx.h>
+#include <commctrl.h>
+#include <dwmapi.h>
 
-DECLARE_COMPONENT_VERSION("HiFoo Native Meters", "0.1.0", "Native stereo displays for HiFoo Ultrawide");
+DECLARE_COMPONENT_VERSION("HiFoo Native Meters", "0.1.1", "Native stereo displays for HiFoo Ultrawide");
 VALIDATE_COMPONENT_FILENAME("foo_vis_hifoo.dll");
 
 namespace {
@@ -28,8 +32,189 @@ constexpr int rowCount = 12;
 constexpr int historyLength = 128;
 constexpr int fftSize = 4096;
 constexpr UINT layoutChanged = WM_APP + 31;
+constexpr UINT frameChanged = WM_APP + 32;
+constexpr UINT_PTR resizeTimer = 1;
+constexpr UINT_PTR eqTimer = 2;
 constexpr uint32_t transparentKey = 0xff00ff;
 constexpr uint32_t darkBackground = 0x0d1014;
+
+bool isScriptPanel(HWND hwnd)
+{
+    wchar_t name[48]{};
+    if (!hwnd || !GetClassNameW(hwnd, name, std::size(name))) return false;
+    const std::wstring_view className(name);
+    return className == L"foo_spider_monkey_panel_class" || className == L"foo_uie_jsplitter_class";
+}
+
+class PlayerFrame {
+public:
+    ~PlayerFrame() { detach(); }
+
+    void attach(HWND script, HWND receiver)
+    {
+        const HWND root = GetAncestor(script, GA_ROOT);
+        if (!root) return;
+        if (root == window) {
+            scriptPanel = script;
+            return;
+        }
+        detach();
+        if (!SetWindowSubclass(root, procedure, reinterpret_cast<UINT_PTR>(this),
+                reinterpret_cast<DWORD_PTR>(receiver))) return;
+        window = root;
+        scriptPanel = script;
+        originalFrame = GetWindowLongW(root, GWL_STYLE) & frameMask;
+        DwmGetWindowAttribute(root, DWMWA_BORDER_COLOR, &originalBorder, sizeof(originalBorder));
+        DwmGetWindowAttribute(root, DWMWA_WINDOW_CORNER_PREFERENCE, &originalCorners, sizeof(originalCorners));
+        const COLORREF noBorder = DWMWA_COLOR_NONE;
+        const DWORD square = DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(root, DWMWA_BORDER_COLOR, &noBorder, sizeof(noBorder));
+        DwmSetWindowAttribute(root, DWMWA_WINDOW_CORNER_PREFERENCE, &square, sizeof(square));
+        setFrameStyle(0);
+        update();
+    }
+
+    void update()
+    {
+        if (!IsWindow(window) || !IsWindow(scriptPanel) || IsIconic(window)) return;
+        fitLayout();
+        RECT bounds{};
+        if (!GetWindowRect(window, &bounds)) return;
+        const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+        const int diameter = IsZoomed(window) ? 0 : MulDiv(20, GetDpiForWindow(window), 96);
+        if (width <= 0 || height <= 0 || (width == lastWidth && height == lastHeight && diameter == lastDiameter))
+            return;
+        if (diameter) {
+            const HRGN rounded = CreateRoundRectRgn(0, 0, width, height + diameter, diameter, diameter);
+            const HRGN boundsRegion = CreateRectRgn(0, 0, width, height);
+            const bool applied = rounded && boundsRegion &&
+                CombineRgn(rounded, rounded, boundsRegion, RGN_AND) != ERROR && SetWindowRgn(window, rounded, TRUE);
+            if (boundsRegion) DeleteObject(boundsRegion);
+            if (!applied) {
+                if (rounded) DeleteObject(rounded);
+                return;
+            }
+        } else {
+            SetWindowRgn(window, nullptr, TRUE);
+        }
+        lastWidth = width;
+        lastHeight = height;
+        lastDiameter = diameter;
+    }
+
+    void detach()
+    {
+        if (!window) return;
+        if (IsWindow(window)) {
+            RemoveWindowSubclass(window, procedure, reinterpret_cast<UINT_PTR>(this));
+            if (!core_api::is_shutting_down()) {
+                SetWindowRgn(window, nullptr, TRUE);
+                DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &originalBorder, sizeof(originalBorder));
+                DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &originalCorners, sizeof(originalCorners));
+                setFrameStyle(originalFrame);
+            }
+        }
+        window = nullptr;
+        lastWidth = lastHeight = lastDiameter = -1;
+    }
+
+    void startResize(HWND receiver)
+    {
+        if (!IsWindow(window) || IsZoomed(window) || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) return;
+        if (GetCursorPos(&resizeOrigin) && GetWindowRect(window, &resizeBounds))
+            SetTimer(receiver, resizeTimer, 16, nullptr);
+    }
+
+    void resize(HWND receiver)
+    {
+        POINT cursor{};
+        if (!IsWindow(window) || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000) || !GetCursorPos(&cursor)) {
+            KillTimer(receiver, resizeTimer);
+            return;
+        }
+        const auto dpi = GetDpiForWindow(window);
+        const int width = resizeBounds.right - resizeBounds.left + cursor.x - resizeOrigin.x;
+        const int height = resizeBounds.bottom - resizeBounds.top + cursor.y - resizeOrigin.y;
+        SetWindowPos(window, nullptr, 0, 0, std::max(width, MulDiv(535, dpi, 96)),
+            std::max(height, MulDiv(320, dpi, 96)), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    void dismissPopup(POINT point)
+    {
+        GUITHREADINFO info{sizeof(info)};
+        if (!IsWindow(scriptPanel) || !ClientToScreen(scriptPanel, &point) ||
+            !GetGUIThreadInfo(GetWindowThreadProcessId(scriptPanel, nullptr), &info) ||
+            !(info.flags & GUI_POPUPMENUMODE) || !info.hwndMenuOwner ||
+            GetAncestor(info.hwndMenuOwner, GA_ROOT) != window) return;
+        PopupTest test{point, false, false};
+        EnumThreadWindows(GetWindowThreadProcessId(scriptPanel, nullptr), checkPopup, reinterpret_cast<LPARAM>(&test));
+        if (test.found && !test.inside) PostMessageW(info.hwndMenuOwner, WM_CANCELMODE, 0, 0);
+    }
+
+private:
+    struct PopupTest { POINT point; bool found; bool inside; };
+    static BOOL CALLBACK checkPopup(HWND hwnd, LPARAM argument)
+    {
+        auto& state = *reinterpret_cast<PopupTest*>(argument);
+        wchar_t name[16]{};
+        RECT rect{};
+        if (!IsWindowVisible(hwnd) || !GetClassNameW(hwnd, name, std::size(name)) ||
+            std::wstring_view(name) != L"#32768" || !GetWindowRect(hwnd, &rect)) return TRUE;
+        state.found = true;
+        state.inside = PtInRect(&rect, state.point) != FALSE;
+        return !state.inside;
+    }
+
+    static constexpr LONG frameMask = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU;
+    HWND window = nullptr, scriptPanel = nullptr;
+    LONG originalFrame = 0;
+    COLORREF originalBorder = DWMWA_COLOR_DEFAULT;
+    DWORD originalCorners = DWMWCP_DEFAULT;
+    int lastWidth = -1, lastHeight = -1, lastDiameter = -1;
+    POINT resizeOrigin{};
+    RECT resizeBounds{};
+
+    void setFrameStyle(LONG frame)
+    {
+        SetWindowLongW(window, GWL_STYLE, (GetWindowLongW(window, GWL_STYLE) & ~frameMask) | frame);
+        SetWindowPos(window, nullptr, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
+    void fitLayout()
+    {
+        HWND host = GetParent(scriptPanel);
+        for (HWND parent; host && (parent = GetParent(host)) && parent != window; host = parent) {}
+        if (!host || GetParent(host) != window) return;
+        RECT outer{}, inner{};
+        POINT rootOrigin{}, hostOrigin{};
+        if (!GetClientRect(window, &outer) || !GetClientRect(host, &inner) ||
+            (outer.right == inner.right && outer.bottom == inner.bottom) ||
+            !ClientToScreen(window, &rootOrigin) || !ClientToScreen(host, &hostOrigin) ||
+            rootOrigin.x != hostOrigin.x || rootOrigin.y != hostOrigin.y) return;
+        for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+            if (child == host || !IsWindowVisible(child)) continue;
+            wchar_t name[80]{};
+            GetClassNameW(child, name, std::size(name));
+            const std::wstring_view className(name);
+            if (className == L"ReBarWindow32" || className == L"msctls_statusbar32" ||
+                className.starts_with(L"columns_ui_status_pane")) return;
+        }
+        SetWindowPos(host, nullptr, 0, 0, outer.right, outer.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+        UINT_PTR subclass, DWORD_PTR receiver)
+    {
+        if (message == WM_NCDESTROY) {
+            RemoveWindowSubclass(hwnd, procedure, subclass);
+            reinterpret_cast<PlayerFrame*>(subclass)->window = nullptr;
+        } else if (message == WM_SIZE || message == WM_DPICHANGED || message == WM_WINDOWPOSCHANGED) {
+            PostMessageW(reinterpret_cast<HWND>(receiver), frameChanged, 0, 0);
+        }
+        return DefSubclassProc(hwnd, message, wparam, lparam);
+    }
+};
 constexpr std::array<uint32_t, 13> palette{
     0x0a131c, 0x152638, 0x203b50, 0x25516c, 0x296789, 0x307cab, 0x4090c0,
     0x52a0cd, 0x64b2dc, 0x7ac1e7, 0x91d0ee, 0xa9dff5, 0xc2edff
@@ -47,13 +232,16 @@ struct Frame {
     int columnCount = 0;
 };
 
-struct Bounds { int x = 0, y = 0, width = 0, height = 0; };
 struct Placement {
     HWND script = nullptr;
     int mode = -1;
     Bounds plot, vu;
     double scale = 0;
     int refreshRate = 60;
+    int64_t requestId = 0;
+    int request = 0;
+    int requestX = 0, requestY = 0;
+    bool nativeMilkDrop = false;
 };
 
 class LayoutWatch {
@@ -101,6 +289,8 @@ public:
         result.scale = scale / 10000.0;
         int refreshRate;
         if (data >> refreshRate) result.refreshRate = std::clamp(refreshRate, 20, 200);
+        data >> result.requestId >> result.request >> result.requestX >> result.requestY;
+        data >> result.nativeMilkDrop;
         previous = line;
         placement = result;
         return true;
@@ -109,9 +299,7 @@ public:
 private:
     static BOOL CALLBACK findScript(HWND hwnd, LPARAM state)
     {
-        wchar_t name[48]{};
-        GetClassNameW(hwnd, name, std::size(name));
-        if (std::wstring_view(name) != L"foo_spider_monkey_panel_class") return TRUE;
+        if (!isScriptPanel(hwnd)) return TRUE;
         *reinterpret_cast<HWND*>(state) = hwnd;
         return FALSE;
     }
@@ -571,11 +759,28 @@ private:
     Surface surface;
     bool transparent = false;
     double layoutScale = 0;
+    PlayerFrame playerFrame;
+    PlayerEqualizer equalizer;
+    MilkDropRemote milkDrop;
+    int64_t lastWindowRequest = 0;
 
     void place(HWND hwnd)
     {
         const auto placement = source.panelPlacement();
         if (!IsWindow(placement.script)) return;
+        if constexpr (view == View::vu) {
+            playerFrame.attach(placement.script, hwnd);
+            if (placement.nativeMilkDrop)
+                milkDrop.place(placement.script, hwnd, placement.plot, placement.mode == 4);
+            if (placement.requestId && placement.requestId != lastWindowRequest) {
+                lastWindowRequest = placement.requestId;
+                if (placement.request == 1) playerFrame.startResize(hwnd);
+                else if (placement.request == 2) playerFrame.dismissPopup({placement.requestX, placement.requestY});
+                else if (placement.request == 3 && equalizer.open(placement.script))
+                    SetTimer(hwnd, eqTimer, 45, nullptr);
+                else if (placement.request == 4) KillTimer(hwnd, eqTimer);
+            }
+        }
         if (GetParent(hwnd) != placement.script) SetParent(hwnd, placement.script);
         const bool selected = placement.mode == static_cast<int>(view) ||
             (view == View::vu && placement.mode >= 0);
@@ -612,9 +817,7 @@ private:
     static HWND scriptParent(HWND hwnd)
     {
         const HWND parent = GetParent(hwnd);
-        wchar_t name[48]{};
-        if (parent) GetClassNameW(parent, name, std::size(name));
-        return std::wstring_view(name) == L"foo_spider_monkey_panel_class" ? parent : nullptr;
+        return isScriptPanel(parent) ? parent : nullptr;
     }
 
     static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -627,6 +830,23 @@ private:
         if (panel) {
             switch (message) {
             case layoutChanged: panel->place(hwnd); return 0;
+            case frameChanged: panel->playerFrame.update(); return 0;
+            case MilkDropRemote::openMessage: panel->milkDrop.open(hwnd); return 0;
+            case MilkDropRemote::embeddedMessage: panel->milkDrop.showStartupWindow(hwnd); return 0;
+            case WM_TIMER:
+                if (wparam == resizeTimer) {
+                    panel->playerFrame.resize(hwnd);
+                    return 0;
+                }
+                if (wparam == eqTimer) {
+                    panel->equalizer.tick();
+                    return 0;
+                }
+                if (wparam == MilkDropRemote::startupTimer) {
+                    panel->milkDrop.showStartupWindow(hwnd);
+                    return 0;
+                }
+                break;
             case WM_PAINT: {
                 PAINTSTRUCT paint{};
                 const HDC dc = BeginPaint(hwnd, &paint);
@@ -654,6 +874,9 @@ private:
                 }
                 break;
             case WM_DESTROY:
+                panel->milkDrop.showStartupWindow(hwnd);
+                panel->milkDrop.stop();
+                panel->playerFrame.detach();
                 source.detach(hwnd);
                 panel->window = nullptr;
                 break;

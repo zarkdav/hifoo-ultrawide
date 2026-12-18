@@ -10,4 +10,6 @@ The component uses the Windows 10 SDK and Visual Studio 2022 C++ build tools. Us
 
 The experimental installer targets foobar2000 2.1.6 x86. It generates a portable Columns UI layout with `Build-ColumnsUILayout.py`. The generated layout sets a panel property that switches the shared theme to native visualization and disables JavaScript audio polling. The native component watches `profile/native-meter-layout` for `geometry-<panel HWND>.txt`. Each update contains the active mode, the two display rectangles in panel pixels, the UI scale multiplied by 10,000, and the refresh limit in Hz. Audio samples and measurements never pass through this file.
 
-The native input comes from foobar2000, rather than the Windows process-loopback stream. Identical colors and geometry do not imply identical readings across output configurations.
+The native input comes from foobar2000's visualization stream. A Windows test with foobar2000 x86 selected the real WASAPI exclusive output and verified active stereo spectrum and VU readings during synthetic WAV playback. The standard loopback visualizer uses a separate capture path.
+
+The Columns UI layout generator also supports `--jsplitter`. The x64 smoke test used JSplitter 4.4.8 and Columns UI 2.1.0.

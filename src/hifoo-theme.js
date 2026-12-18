@@ -7,9 +7,11 @@ include(fb.ProfilePath + 'hifoo-ultrawide\\localization.js');
 const COVER=0, TRACK_INFO=1, BIOGRAPHY=2, LYRICS=3, LIBRARY=4, PLAYLISTS=5, QUEUE=6;
 const tabs = [tr("Cover"),tr("Track info"),'Bio',tr("Lyrics"),tr("Library"),tr("Playlists"),tr("Queue")];
 const useNativeMeters=window.GetProperty('HiFoo: Use native meters',false);
+const useNativeMilkDrop=useNativeMeters && window.GetProperty('HiFoo: Use native MilkDrop',false);
 const nativeMeterDirectory=fb.ProfilePath+'native-meter-layout';
 const nativeMeterGeometryFile=nativeMeterDirectory+'\\geometry-'+window.ID+'.txt';
 let nativeMeterGeometry='';
+let nativeWindowRequest=[0,0,0,0];
 const nativeRefreshRates=[20,30,60,100,200];
 let nativeRefreshRate=window.GetProperty('HiFoo: Native meter refresh rate',60);
 if (!nativeRefreshRates.includes(nativeRefreshRate)) nativeRefreshRate=60;
@@ -17,7 +19,7 @@ function placeNativeMeters(plot,vu) {
     if (!useNativeMeters) return;
     const mode=plot || vu ? (visualMode===3?2:visualMode===2?4:visualMode) : -1;
     const bounds=region=>region?[region.x,region.y,region.w,region.h].map(Math.round):[0,0,0,0];
-    const geometry=[mode,...bounds(plot),...bounds(vu),Math.round(unit*10000),nativeRefreshRate].join(',');
+    const geometry=[mode,...bounds(plot),...bounds(vu),Math.round(unit*10000),nativeRefreshRate,...nativeWindowRequest,Number(useNativeMilkDrop)].join(',');
     if (geometry===nativeMeterGeometry) return;
     try {
         const files=new ActiveXObject('Scripting.FileSystemObject');
@@ -25,6 +27,10 @@ function placeNativeMeters(plot,vu) {
         utils.WriteTextFile(nativeMeterGeometryFile,geometry);
         nativeMeterGeometry=geometry;
     } catch (error) { console.log('HiFoo native meters: '+error); }
+}
+function requestNativeWindowAction(action,x=0,y=0) {
+    nativeWindowRequest=[Math.max(Date.now(),nativeWindowRequest[0]+1),action,Math.round(x),Math.round(y)];
+    placeNativeMeters(visualPlotBounds,vuMeterBounds);
 }
 function on_script_unload() {
     if (!useNativeMeters) return;
@@ -48,7 +54,8 @@ const startupTimings=[],startupStarted=Date.now();
 let firstLibraryReport=true;
 function startupTiming(label,started) {if(startupTimings.length<24)startupTimings.push(label+': '+(Date.now()-started)+' ms');}
 function reportStartup() {
-    try {utils.WriteTextFile(spectrumPath+'hifoo-startup-performance.txt',startupTimings.join('\r\n')+'\r\nMeter transport: in-memory loopback IPC (local descriptor; legacy files only on fallback)');}catch(error){}
+    const meterTransport=useNativeMeters?'foobar2000 SDK visualization stream':'in-memory loopback IPC';
+    try {utils.WriteTextFile(spectrumPath+'hifoo-startup-performance.txt',startupTimings.join('\r\n')+'\r\nMeter transport: '+meterTransport);}catch(error){}
 }
 const spectrumFrame = meterPath + 'spectrum-levels.txt';
 const spectrumBands = 48;
@@ -714,8 +721,8 @@ function drawTransport(gr,x,y,height,item,w=px(63)) {
 }
 
 function drawMetalControl(gr,id,x,y,w,h,action) {
-    const shift=id==='compact'?drawAluButtonFace(gr,id,x,y,w,h):0;
-    if (id!=='compact' && hover===id) box(gr,x,y,w,h,0x22ffffff);
+    const shift=id==='compact' && pressedButton===id ? px(1) : 0;
+    if (hover===id) box(gr,x,y,w,h,0x22ffffff);
     const cx=x+w/2+shift, cy=y+h/2+shift, ink=0xff4c5961, weight=Math.max(1,px(1.6));
     if (id==='minimize') gr.DrawLine(cx-px(6),cy+px(4),cx+px(6),cy+px(4),weight,ink);
     if (id==='close') {
@@ -735,9 +742,12 @@ function drawMetalControl(gr,id,x,y,w,h,action) {
 
 function drawTop(gr) {
     const pad=px(24), top=px(topHeight), bandY=px(transportY), bandH=px(transportHeight);
-    const knobX=width-px(350), knobY=(top+bandY)/2, radius=px(112);
-    const face=metalFaceBounds(knobX,bandY+bandH);
-    drawMetalFace(gr,knobX,bandY,bandH);
+    const faceX=width-px(350), faceHeight=bandY+bandH, radius=px(112);
+    const face=metalFaceBounds(faceX,faceHeight);
+    drawMetalFace(gr,faceX,bandY,bandH);
+    // Centre of the dark dial in the (498, 10, 164, 144) texture crop.
+    const knobX=metalTexture ? face.left+(face.right-face.left)*80/164 : faceX;
+    const knobY=metalTexture ? faceHeight*68/144 : (top+bandY)/2;
     const menus = [[tr("File"), 'File'], [tr("Edit"), 'Edit'], [tr("View"), 'View'], [tr("Playback"), 'Playback'], [tr("Library"), 'Library'], [tr('Help'),'Help'], [tr('Extra'),'Extra']];
     let x = pad;
     menus.forEach(([label, menu]) => {
@@ -756,16 +766,35 @@ function drawTop(gr) {
         x += w;
     });
     const chromeX = width - px(79);
+    const compactX = chromeX - px(36);
+    drawMetalControl(gr,'compact',compactX,0,px(34),top,setMini);
     drawMetalControl(gr,'minimize',chromeX,0,px(34),top,() => nativeAction('minimize'));
     drawMetalControl(gr,'close',chromeX+px(36),0,px(34),top,() => nativeAction('close'));
-    if (chromeX > x) area('dragWindow',x,0,chromeX-x,top,() => {},() => libraryFolded?toggleLibraryFold():nativeAction('maximize'));
+    if (compactX > x) area('dragWindow',x,0,compactX-x,top,() => {},() => libraryFolded?toggleLibraryFold():nativeAction('maximize'));
     const now=fb.GetNowPlaying();
     gr.SetSmoothingMode(4);
     const angle = (-225 + 270 * clamp((fb.Volume + 60) / 60, 0, 1)) * Math.PI / 180;
-    gr.DrawLine(knobX + Math.cos(angle) * radius * 0.58, knobY + Math.sin(angle) * radius * 0.58,
-        knobX + Math.cos(angle) * radius * 0.83, knobY + Math.sin(angle) * radius * 0.83, px(3), color.accent);
+    const dx=Math.cos(angle)*radius, dy=Math.sin(angle)*radius;
+    const indicator=[knobX+dx*0.58,knobY+dy*0.58,knobX+dx*0.83,knobY+dy*0.83];
+    gr.DrawLine(...indicator,px(7),0x2466d9fc);
+    gr.DrawLine(...indicator,px(5),0x3966d9fc);
+    gr.DrawLine(...indicator,px(3),color.accent);
     gr.SetSmoothingMode(0);
     volumeKnob = {x: knobX, y: knobY, radius};
+    const muteSize = Math.min(px(40),radius);
+    const muteX = knobX-muteSize/2, muteY = knobY-muteSize/2;
+    const muted = fb.Volume <= -99;
+    if (muted || hover==='mute') {
+        gr.SetSmoothingMode(4);
+        if (muted) gr.DrawEllipse(muteX+px(2),muteY+px(2),muteSize-px(4),muteSize-px(4),
+            px(4),0x24ffc66c);
+        gr.DrawEllipse(muteX+px(2),muteY+px(2),muteSize-px(4),muteSize-px(4),
+            Math.max(1,px(1)),muted?0xffac793d:0xff617582);
+        gr.SetSmoothingMode(0);
+    }
+    drawPanelGlyph(gr,'mute',muteX,muteY,muteSize,muteSize,pressedButton==='mute'?px(1):0,
+        muted?0xffffd08a:hover==='mute'?0xffa4bac8:0xff617582, muted?0x2bffc66c:0);
+    area('mute',muteX,muteY,muteSize,muteSize,() => fb.VolumeMute());
     area('volume', knobX - radius, knobY - radius, radius * 2, radius * 2, () => {});
     const length=fb.PlaybackLength;
 
@@ -824,11 +853,6 @@ function drawTop(gr) {
     visualSelectorOrder.forEach((mode,i)=>drawVisualSelector(gr,pad+(i+1)*buttonW,buttonY,mode,buttonW,buttonH));
     drawLoop(gr,pad+5*buttonW,buttonY,buttonW,buttonH);
     transport.forEach((item,index)=>drawTransport(gr,controlsX+index*transportW,buttonY,buttonH,item,transportW));
-    const muteX = width-px(126);
-    const muteShift=drawAluButtonFace(gr,'mute',muteX,buttonY,px(72),buttonH,fb.Volume<=-99);
-    drawPanelGlyph(gr,'mute',muteX,buttonY,px(72),buttonH,muteShift);
-    area('mute',muteX,buttonY,px(72),buttonH,() => fb.VolumeMute());
-    drawMetalControl(gr,'compact',muteX+px(75),buttonY,px(45),buttonH,setMini);
     return bandY+bandH;
 }
 function drawPlaylist(gr, bounds) {
@@ -1228,6 +1252,10 @@ let playlistPopupTrace = null;
 let playlistPopupNumber = 0;
 const playlistPopupFlags = 0x0002 | 0x4000; // TPM_RIGHTBUTTON (both buttons), TPM_NOANIMATION
 function dismissPlaylistPopupOutside(x,y) {
+    if (useNativeMeters) {
+        requestNativeWindowAction(2,x,y);
+        return;
+    }
     if (!shell) shell=new ActiveXObject('WScript.Shell');
     shell.Run('"'+spectrumPath+'HiFooBridge.exe" dismiss-popup-outside '+window.ID+' '+Math.round(x)+' '+Math.round(y),0,false);
 }
@@ -1294,7 +1322,7 @@ function on_mouse_wheel(step) {
         if (step) cycleVisual(-Math.sign(step));
         return;
     }
-    if (hover === 'volume') {
+    if (hover === 'volume' || hover === 'mute') {
         fb.Volume = clamp(Math.max(-60, fb.Volume) + step * 2, -60, 0);
     } else if (lastMouseRight) {
         if (rightTab===COVER) cycleArtwork(-step);
@@ -1423,7 +1451,7 @@ startupTiming('Initial script and playlist setup',startupStarted);reportStartup(
 refreshLibrary();
 on_size();
 watchLoop();
-setTimeout(() => nativeAction('frame'),100);
+if (!useNativeMeters) setTimeout(() => nativeAction('frame'),100);
 if (libraryFolded) [350,800,1250].forEach(delay=>setTimeout(()=>{
     if (libraryFolded && !miniPlayer && Math.abs(height-foldedPanelHeight())>2) nativeAction('fold',foldedPanelHeight());
 },delay));
