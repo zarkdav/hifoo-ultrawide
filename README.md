@@ -10,6 +10,8 @@ An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from
 
 Download the x64 installation ZIP from [Releases](https://github.com/zarkdav/hifoo-ultrawide/releases). The ZIP contains the compiled HiFoo component and a ready-to-import Columns UI layout. See [Installing JSplitter x64 with prebuilt files](#installing-jsplitter-x64-with-prebuilt-files). The original HiFoo images are imported locally from the copy you provide.
 
+**Compatibility.** HiFoo-Ultrawide v0.1.1 targets **foobar2000 v2 x64 on Windows**. A portable setup and an x86-to-x64 portable migration have been tested. The installer also supports the standard per-user profile under `%APPDATA%\foobar2000-v2`. File installation was tested against an explicit profile path. Automatic profile detection and a complete standard installation still need end-to-end testing.
+
 ## Features
 
 - Responsive interface with full-size, folded and mini-player modes.
@@ -19,7 +21,7 @@ Download the x64 installation ZIP from [Releases](https://github.com/zarkdav/hif
 - English UI and French localization, with system-language selection.
 - Original MilkDrop preset **Smoke 1998**.
 
-The tested configuration is foobar2000 **2.1.6 x86**, Columns UI **2.1.0**, Spider Monkey Panel **1.6.1** and MilkDrop **0.10.5** on Windows 11. Later component versions and x64/ARM64 foobar2000 have not been validated as complete installations. The standard setup uses Windows process-loopback capture. The experimental native meters use the foobar2000 SDK visualization stream. Exclusive-mode output still needs runtime validation.
+The x64 release uses Columns UI, JSplitter and MilkDrop 2. Its native meters read audio from the foobar2000 SDK visualization stream. The historical x86 setup uses Spider Monkey Panel and can use Windows process-loopback capture. ARM64 has not been validated.
 
 ### Playlist and library controls
 
@@ -30,13 +32,17 @@ The tested configuration is foobar2000 **2.1.6 x86**, Columns UI **2.1.0**, Spid
 
 The playlist routing/protection regression test can be run with `node tests/playlist-ux.cjs` (mocked foobar2000 playlist manager).
 
-### Performance diagnostics
+### Legacy x86 performance diagnostics
 
 The UI uses the original rendering path and the audio meter sampling intervals have not been reduced. The native analyzer retains spectrum, RMS, waveform and peak measurements **in memory**, and exposes them through a read-only HTTP endpoint bound exclusively to `127.0.0.1`, on a dynamically allocated port with a random 128-bit token. Spider Monkey Panel 1.6.1 does not expose direct Windows shared-memory mapping; its asynchronous MSXML client reads the latest frame without blocking on a disk file. No administrator rights, COM registration, external network service or new foobar2000 component are required. A small local temporary descriptor is written once to discover the endpoint and removed when the helper exits. The legacy temporary-file transport is only activated if the memory connection is unavailable for eight seconds; the fallback is recorded in the diagnostic log. Audio analysis helpers start on playback rather than on an idle startup.
 
 Initial library metadata is collected in small asynchronous batches and sorted in memory, so the playlist UI can respond while the library tree is being prepared. The `hifoo-startup-performance.txt` and `hifoo-playback-performance.txt` diagnostics in the theme script folder (`profile/hifoo-ultrawide`, or `profile/georgia` in older installations) record startup timings, the longest metadata batch, transport selection, and the first playback's response-observation and UI-paint timings. Neither file contains song names or music paths. `node tests/meter-ipc.cjs` tests payload validation and confirms that the discovery file is not reread on each frame. `tests/meter-transport-test.cpp` provides a synthetic native endpoint for integration testing.
 
 ## Required components
+
+For the x64 release, download [foobar2000 for Windows x64](https://www.foobar2000.org/windows), [Columns UI](https://www.foobar2000.org/components/view/foo_ui_columns), [JSplitter 4.4.8](https://github.com/dima-lur/jsplitter/releases/tag/v4.4.8) and the complete [MilkDrop 2 0.10.6-rc1](https://www.foobar2000.org/components/view/foo_vis_milk2/release/0.10.6-rc1) package. The release archive supplies `foo_vis_hifoo.dll`.
+
+### Legacy x86 requirements
 
 Download and install these separately from their authors or the official foobar2000 component repository.
 
@@ -85,7 +91,7 @@ Smoke 1998 is included. To reproduce the six-preset original selection, provide 
 
 Ryan Geiss provides downloads on the [original MilkDrop homepage](https://www.geisswerks.com/milkdrop/). The [MilkDrop component documentation](https://jecassis.github.io/md2-docs/) also links to preset and texture resources. Preserve preset author credits. Install any extra textures required by other presets in `profile\milkdrop2\textures`.
 
-## Install from source
+## Legacy x86 installation from source
 
 1. Install foobar2000 x86 in portable mode in a fresh directory. Start it once. Install Columns UI, Spider Monkey Panel and MilkDrop 2 through File → Preferences → Components. Restart when prompted and select Columns UI as the interface. Close foobar2000.
 2. Install Visual Studio 2022 Build Tools, with the **Desktop development with C++** workload, x86/x64 MSVC and a recent Windows SDK (Windows 11 SDK recommended). The build also uses the .NET Framework 4.x compiler included with Windows.
@@ -143,11 +149,11 @@ After importing the layout, set **Preferences → Display → Columns UI → Lay
 
 ### Building JSplitter x64 from source
 
-Use a separate x64 portable installation. Install Columns UI, the complete MilkDrop component package, and [JSplitter 4.4.8](https://github.com/dima-lur/jsplitter/releases/tag/v4.4.8). Select Columns UI. Run the native meters command above with `-JSplitter` and an x64 build directory, for example `-BuildDirectory .\build-x64`. Import the generated FCL as above. Use **View** to hide **Show toolbars**, **Show status bar**, and **Show status pane** if those controls are visible around the theme.
+Install the x64 prerequisites and select Columns UI. Run the native meters command above with `-JSplitter` and an x64 build directory, for example `-BuildDirectory .\build-x64`. Import the generated FCL as above. Use **View** to hide **Show toolbars**, **Show status bar**, and **Show status pane** if those controls are visible around the theme.
 
 The x64 test used a current Microsoft Visual C++ x64 runtime. With foobar2000 2.1.6's older application-local runtime the test crashed during startup. The x64 smoke test covered loading the JSplitter theme and native spectrum and VU readings with a synthetic stereo WAV. The full decoder stack needs separate validation. The JSplitter layout uses native window controls and updates the standard equalizer through the foobar2000 DSP API. The native panels still need a Default UI port.
 
-The experimental x64 installation with [MilkDrop 0.10.6-rc1](https://www.foobar2000.org/components/view/foo_vis_milk2/release/0.10.6-rc1) and JSplitter deploys no HiFoo helper executables. The generated layout opts in to MilkDrop's [embedding protocol](https://jecassis.github.io/md2-docs/protocol.html). MilkDrop must have **Enable remote control** enabled before the floating instance is opened. Opening the pipe requires a Windows session that permits access to the component's named pipe. End-to-end embedding and fullscreen still need validation on that session. The supported MilkDrop 0.10.5 installation continues to use the previous MilkDrop helper.
+The x64 installation with MilkDrop 0.10.6-rc1 and JSplitter deploys no HiFoo helper executables. The generated layout opts in to MilkDrop's [embedding protocol](https://jecassis.github.io/md2-docs/protocol.html). Enable **Enable remote control** before opening MilkDrop. Embedding and fullscreen return were tested in the portable x64 setup. The legacy MilkDrop 0.10.5 path uses the previous MilkDrop helper.
 
 ## MilkDrop and usage
 
