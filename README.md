@@ -2,9 +2,9 @@
 
 An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from a custom HiFoo layout for a 57-inch ultrawide display. It combines a large volume dial and brushed-metal controls with a DPI-aware interface, a music library, album artwork, playback queue, track information, lyrics, biography and modern audio visualizations.
 
-![HiFoo-Ultrawide with stereo spectrum, playlist and album artwork](docs/screenshot.png)
+![HiFoo-Ultrawide playing music with native meters, MilkDrop and album artwork](docs/demo.gif)
 
-*Screenshot of the running theme using generated demo audio and original demo album artwork.*
+*Demo track and cover from Josh Woodward’s Breadcrumbs.*
 
 ## Install the v0.1.1 release
 
