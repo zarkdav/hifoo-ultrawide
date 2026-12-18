@@ -1103,6 +1103,8 @@ function renderPanel(gr) {
     const foot=px(woodHeight);
     if (woodTexture) gr.DrawImage(woodTexture, 0, height - foot, width, foot, 18, 3, 715, 18);
     drawWoodControls(gr,height-foot,foot);
+    area('resizeWindow',width-px(32),height-foot,px(32),foot,() => {});
+    for (let n=0;n<3;n++) gr.DrawLine(width-px(3+n*5),height-px(2),width-px(2),height-px(3+n*5),1,0xffaf7b61);
     if (libraryFolded) { trackPane=null; rightPane=null; return; }
     const bodyH = Math.max(0, height - head - 2 * gap - foot);
     trackPane = {x: gap, y: head + gap, w: leftW, h: bodyH};
@@ -1132,8 +1134,6 @@ function renderPanel(gr) {
     if (rightTab === QUEUE) drawQueue(gr,x,contentY,w,contentH);
     if (rightTab === TRACK_INFO) drawTrackInfo(gr,x,contentY,w,contentH);
     if (rightTab === BIOGRAPHY) drawBiography(gr,x,contentY,w,contentH);
-    area('resizeWindow',width-px(19),height-px(14),px(19),px(14),() => {});
-    for (let n=0;n<3;n++) gr.DrawLine(width-px(3+n*4),height-px(2),width-px(2),height-px(3+n*4),1,0xffaf7b61);
 }
 function isReliefButton(id) {
     return /^(?:equalizer|visualSelector\d|point[AB]|previous|play|stop|next|mute|compact|eqProfiles|eqReset|eqEnabled)$/.test(id);
@@ -1177,7 +1177,8 @@ function on_mouse_move(x, y) {
         window.Repaint();
     }
     const next = hit ? hit.id : '';
-    window.SetCursor(next.startsWith('trackInfoLink') ? 32649 : 32512);
+    const resizeCursor=libraryFolded && useNativeMeters && fb.Window ? 32644 : 32642;
+    window.SetCursor(next==='resizeWindow' ? resizeCursor : next.startsWith('trackInfoLink') ? 32649 : 32512);
     if (hover !== next) {
         hover = next;
         const groupTip=['Now playing','Expand all groups','Collapse all groups'];

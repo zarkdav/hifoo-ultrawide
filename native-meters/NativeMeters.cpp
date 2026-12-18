@@ -118,11 +118,13 @@ public:
         lastWidth = lastHeight = lastDiameter = -1;
     }
 
-    void startResize(HWND receiver)
+    void startResize(HWND receiver, bool widthOnly)
     {
         if (!IsWindow(window) || IsZoomed(window) || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) return;
-        if (GetCursorPos(&resizeOrigin) && GetWindowRect(window, &resizeBounds))
+        if (GetCursorPos(&resizeOrigin) && GetWindowRect(window, &resizeBounds)) {
+            resizeWidthOnly = widthOnly;
             SetTimer(receiver, resizeTimer, 16, nullptr);
+        }
     }
 
     void resize(HWND receiver)
@@ -134,9 +136,11 @@ public:
         }
         const auto dpi = GetDpiForWindow(window);
         const int width = resizeBounds.right - resizeBounds.left + cursor.x - resizeOrigin.x;
-        const int height = resizeBounds.bottom - resizeBounds.top + cursor.y - resizeOrigin.y;
+        const int startHeight = resizeBounds.bottom - resizeBounds.top;
+        const int draggedHeight = startHeight + cursor.y - resizeOrigin.y;
+        const int height = resizeWidthOnly ? startHeight : std::max(draggedHeight, MulDiv(320, dpi, 96));
         SetWindowPos(window, nullptr, 0, 0, std::max(width, MulDiv(535, dpi, 96)),
-            std::max(height, MulDiv(320, dpi, 96)), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     void dismissPopup(POINT point)
@@ -173,6 +177,7 @@ private:
     int lastWidth = -1, lastHeight = -1, lastDiameter = -1;
     POINT resizeOrigin{};
     RECT resizeBounds{};
+    bool resizeWidthOnly = false;
 
     void setFrameStyle(LONG frame)
     {
@@ -774,7 +779,7 @@ private:
                 milkDrop.place(placement.script, hwnd, placement.plot, placement.mode == 4);
             if (placement.requestId && placement.requestId != lastWindowRequest) {
                 lastWindowRequest = placement.requestId;
-                if (placement.request == 1) playerFrame.startResize(hwnd);
+                if (placement.request == 1) playerFrame.startResize(hwnd, placement.requestX != 0);
                 else if (placement.request == 2) playerFrame.dismissPopup({placement.requestX, placement.requestY});
                 else if (placement.request == 3 && equalizer.open(placement.script))
                     SetTimer(hwnd, eqTimer, 45, nullptr);

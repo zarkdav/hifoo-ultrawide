@@ -23,7 +23,7 @@ function jsplitterWindowAction(action,size) {
     case 'close': host.Close(); break;
     case 'maximize': if (host.IsMaximized) host.Restore(); else host.Maximize(); break;
     case 'drag': host.MoveStart(); break;
-    case 'resize': requestNativeWindowAction(1); break;
+    case 'resize': requestNativeWindowAction(1, Number(libraryFolded)); break;
     case 'fold': {
         foldedWindow=foldedWindow||bounds();
         if (host.IsMaximized) host.Restore();
@@ -1306,11 +1306,12 @@ function openContainingFolder(track) {
 function drawAudioDetails(gr,track,x,top,w,bottom) {
     const audio=playbackAudioInfo(track);
     const diagramWidth=px(48);
-    const speakers=audio?getSpeakerRows(audio):[];
-    const diagramHeight=speakers.length?px((speakers.length-1)*16+12):0;
-    const topRow=Math.max(px(31),diagramHeight);
+    const activeSpeakers=audio?getSpeakerRows(audio):[];
+    const speakers=activeSpeakers.length?activeSpeakers:idleSpeakerRows;
+    const diagramHeight=px((speakers.length-1)*16+12);
+    const topRow=px(60); // Reserve all four possible rows, including a separate subwoofer.
     const row=px(17), gap=px(13), meterH=px(40), meterGap=px(11);
-    const meterY=Math.round((top+bottom-meterH-meterGap-topRow-(audio?gap+row:0))/2);
+    const meterY=Math.round((top+bottom-meterH-meterGap-topRow-gap-row)/2);
     const y=meterY+meterH+meterGap;
     const inset=px(7);
     vuMeterBounds={x:x+inset,y:meterY,w:Math.max(0,w-2*inset),h:meterH};
@@ -1318,16 +1319,16 @@ function drawAudioDetails(gr,track,x,top,w,bottom) {
     const volume=volumeLabel();
     const volumeFont=font(26,false);
     const volumeWidth=Math.max(gr.CalcTextWidth('-100 dB',volumeFont),gr.CalcTextWidth(tr('Mute'),volumeFont))+px(6);
-    const showSpeakers=speakers.length>0 && volumeWidth+diagramWidth+px(9)<=w;
+    const showSpeakers=volumeWidth+diagramWidth+px(9)<=w;
     const groupWidth=volumeWidth+(showSpeakers?diagramWidth+px(9):0);
     const groupX=x+Math.max(0,Math.floor((w-groupWidth)/2));
     text(gr,volume,26,groupX,y,Math.min(w,volumeWidth),topRow,{align:'center',color:color.accent});
-    if (!audio) return;
     if (showSpeakers) {
         const diagramX=groupX+volumeWidth+px(9), diagramY=y+Math.round((topRow-diagramHeight)/2);
         drawSpeakerLayout(gr,speakers,diagramX,diagramY,diagramWidth);
-        if (audio.carrier) area('ac3CarrierInfo',diagramX,diagramY,diagramWidth,diagramHeight,()=>{});
+        if (audio && audio.carrier) area('ac3CarrierInfo',diagramX,diagramY,diagramWidth,diagramHeight,()=>{});
     }
+    if (!audio) return;
     const rate=audio.rate>0?(audio.rate/1000).toLocaleString(systemLocale)+' kHz':'';
     const size=displayFileSize(track);
     const badge=audioBadge(audio.codec,track.Path);
@@ -1375,6 +1376,9 @@ function getSpeakerRows(audio) {
     if (layout.includes('BC') && layout.includes('SUB')) rows.push(['','SUB','']);
     return rows.map(speakers=>speakers.map(position=>position?{position,active:layout.includes(position)}:null));
 }
+
+const idleSpeakerRows=getSpeakerRows({channels:'stereo'}).map(row=>
+    row.map(speaker=>({...speaker,active:false})));
 
 function drawSpeakerLayout(gr,rows,x,y,w) {
     const cell=px(12), step=px(16), left=x+w-3*step+px(4);

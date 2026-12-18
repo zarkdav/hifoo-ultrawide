@@ -6,7 +6,7 @@ An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from
 
 *Screenshot of the running theme using generated demo audio and original demo album artwork.*
 
-## Install the v0.1 release
+## Install the v0.1.1 release
 
 Download the x64 installation ZIP from [Releases](https://github.com/zarkdav/hifoo-ultrawide/releases). The ZIP contains the compiled HiFoo component and a ready-to-import Columns UI layout. See [Installing JSplitter x64 with prebuilt files](#installing-jsplitter-x64-with-prebuilt-files). The original HiFoo images are imported locally from the copy you provide.
 
@@ -138,6 +138,8 @@ With a matching prebuilt x64 DLL and Columns UI layout generated for JSplitter a
 ```
 
 `-BuildDirectory` identifies the folder containing `foo_vis_hifoo.dll`. This route needs only PowerShell. Import the layout from the installed HiFoo folder in Columns UI and configure MilkDrop as described below. The installer backs up replaced theme files under `HiFoo-backups` in the profile. It leaves `config.sqlite` untouched.
+
+After importing the layout, set **Preferences → Display → Columns UI → Layout → Misc → Divider width** to **0 px**. Columns UI keeps this setting from the existing profile, so a migration can leave a light strip below the wood footer. If native status controls are visible, turn off **Show status bar** and **Show status pane** from **View**.
 
 ### Building JSplitter x64 from source
 
