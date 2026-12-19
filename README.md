@@ -6,11 +6,11 @@ An independent Hi-Fi-inspired theme for foobar2000 v2 on Windows, developed from
 
 *Demo track and cover from Josh Woodward’s Breadcrumbs.*
 
-## Install the v0.1.1 release
+## Install release 0.2
 
-Download the x64 installation ZIP from [Releases](https://github.com/zarkdav/hifoo-ultrawide/releases). The ZIP contains the compiled HiFoo component and a ready-to-import Columns UI layout. See [Installing JSplitter x64 with prebuilt files](#installing-jsplitter-x64-with-prebuilt-files). The original HiFoo images are imported locally from the copy you provide.
+Download the **x86 or x64 portable ZIP** from [Releases](https://github.com/zarkdav/hifoo-ultrawide/releases). After installing the required components, extract the ZIP next to `foobar2000.exe`, copy Br3tt’s original artwork into the theme folder and import `HiFoo-UltraWide.fcl`. The [portable installation guide](docs/portable-install.md) lists the exact paths and files. The archive includes the compiled DLL, theme scripts, layout and Smoke 1998.
 
-**Compatibility.** HiFoo-Ultrawide v0.1.1 targets **foobar2000 v2 x64 on Windows**. A portable setup and an x86-to-x64 portable migration have been tested. The installer also supports the standard per-user profile under `%APPDATA%\foobar2000-v2`. File installation was tested against an explicit profile path. Automatic profile detection and a complete standard installation still need end-to-end testing.
+**Compatibility.** HiFoo-Ultrawide targets **foobar2000 v2 on Windows, x86 and x64**. Both portable architectures have been tested, including first-use MilkDrop setup on x86. The PowerShell installer also supports the standard per-user profile under `%APPDATA%\foobar2000-v2`. File installation was tested against an explicit profile path. Automatic profile detection and a complete standard installation still need end-to-end testing.
 
 ## Features
 
@@ -21,7 +21,7 @@ Download the x64 installation ZIP from [Releases](https://github.com/zarkdav/hif
 - English UI and French localization, with system-language selection.
 - Original MilkDrop preset **Smoke 1998**.
 
-The x64 release uses Columns UI, JSplitter and MilkDrop 2. Its native meters read audio from the foobar2000 SDK visualization stream. ARM64 has not been validated.
+Both portable builds use Columns UI, JSplitter and MilkDrop 2. Their native meters read audio from the foobar2000 SDK visualization stream. ARM64 has not been validated.
 
 ### Playlist and library controls
 
@@ -34,7 +34,7 @@ The playlist routing/protection regression test can be run with `node tests/play
 
 ## Required components
 
-For the x64 release, download [foobar2000 for Windows x64](https://www.foobar2000.org/windows), [Columns UI](https://www.foobar2000.org/components/view/foo_ui_columns), [JSplitter 4.4.8](https://github.com/dima-lur/jsplitter/releases/tag/v4.4.8) and the complete [MilkDrop 2 0.10.6-rc1](https://www.foobar2000.org/components/view/foo_vis_milk2/release/0.10.6-rc1) package. The release archive supplies `foo_vis_hifoo.dll`.
+Download [foobar2000 for Windows](https://www.foobar2000.org/windows) in the architecture matching your ZIP, [Columns UI](https://www.foobar2000.org/components/view/foo_ui_columns), [JSplitter 4.4.8](https://github.com/dima-lur/jsplitter/releases/tag/v4.4.8) and the complete [MilkDrop 2 0.10.6-rc1](https://www.foobar2000.org/components/view/foo_vis_milk2/release/0.10.6-rc1) package. The release archive supplies `foo_vis_hifoo.dll`.
 
 ### Recommended audio and metadata components
 
@@ -74,6 +74,8 @@ Ryan Geiss provides downloads on the [original MilkDrop homepage](https://www.ge
 
 ## Installing JSplitter x64 with prebuilt files
 
+The portable ZIP uses the extraction workflow above. This PowerShell workflow is available from the source checkout for installing into a standard profile or for using separately built files. Place the matching DLL and FCL together in a local `prebuilt` folder before running the command.
+
 Install Columns UI, JSplitter 4.4.8 and the complete MilkDrop 0.10.6-rc1 package through foobar2000. Start foobar2000 once, select Columns UI, then close it. Pass the directory containing `foobar2000.exe` as `-Target`. The installer uses the player's `profile` folder for a portable installation or `%APPDATA%\foobar2000-v2` for a standard installation. Use `-ProfileDirectory` if foobar2000 uses another profile location.
 
 With a matching prebuilt x64 DLL and Columns UI layout generated for JSplitter and MilkDrop RC1, run:
@@ -107,7 +109,7 @@ The x64 installation with MilkDrop 0.10.6-rc1 and JSplitter deploys no HiFoo hel
 ## MilkDrop and usage
 
 - The four visualization selectors on the metal control strip select peak meter, spectrum, spectrogram and MilkDrop.
-- In MilkDrop advanced preferences, enable **Enable remote control** and set **Preset Directory** to `%fb2k_profile_path%\milkdrop2\presets\HiFoo Smoke\`. Set the same directory in an existing visualization instance if it has its own saved preset path. Restart foobar2000 after enabling remote control.
+- When HiFoo opens MilkDrop RC1, it enables remote control and sets an empty preset directory to `%fb2k_profile_path%\milkdrop2\presets\HiFoo Smoke\`. Existing preset directory preferences are preserved. Check those settings in MilkDrop advanced preferences if the visualizer reports a connection or preset error.
 - Set 60 FPS maximum, a 120-second automatic interval, 8-second blend, hard cuts off, startup lock on and single-monitor fullscreen in MilkDrop if you want the HiFoo defaults.
 - HiFoo selects Smoke 1998 when opening the visualizer. The buttons use the documented named-pipe protocol for previous, next, lock and fullscreen. Unlock the preset before navigating. Use Escape to leave fullscreen.
 - If fullscreen exit destroys the visualizer, the bridge recreates it and restores the requested preset and lock state. That case recreates its graphics state.
@@ -116,7 +118,13 @@ The x64 installation with MilkDrop 0.10.6-rc1 and JSplitter deploys no HiFoo hel
 
 Biography requests use Wikipedia, track metadata and popularity use MusicBrainz and ListenBrainz, and lyric searches may use LRCLIB or OpenLyrics. These requests can send the viewed or playing artist, album and track names to the relevant service. Artwork and biography caches are stored in the local profile.
 
-The historical [x86 installation guide](docs/legacy-x86.md) is available for existing 32-bit setups.
+To reproduce the release ZIPs, build `foo_vis_hifoo.dll` for `Win32` and `x64` with [the native component build script](native-meters/README.md), then run:
+
+```powershell
+.\Build-PortableRelease.ps1 -X86Dll .\build-x86\foo_vis_hifoo.dll -X64Dll .\build-x64\foo_vis_hifoo.dll
+```
+
+The historical [x86 installation guide](docs/legacy-x86.md) covers the original Spider Monkey Panel setup.
 
 ## Project origins and licensing
 

@@ -8,6 +8,7 @@ parser = argparse.ArgumentParser(description='Generate the HiFoo native meters C
 parser.add_argument('output', type=Path)
 parser.add_argument('--jsplitter', action='store_true', help='Use JSplitter 4.4.8 as the script host')
 parser.add_argument('--native-milkdrop', action='store_true', help='Use the MilkDrop 0.10.6 embedding protocol')
+parser.add_argument('--fresh-install', action='store_true', help='Hide status controls and replace the toolbar layout with an empty one')
 args = parser.parse_args()
 
 script_host = UUID('b42c29e2-486b-46cf-aa2c-f66fb1201bad' if args.jsplitter else
@@ -60,5 +61,15 @@ config += b''.join(ints(8,item[2],96) for item in panels)
 preset = splitter + field(b'HiFoo Ultrawide - Native Meters') + field(config)
 requirements = [(splitter,b'Vertical splitter'),(script_host,script_host_name),*meters]
 required = ints(len(requirements)) + b''.join(id+field(name) for id,name in requirements)
-dataset = layout + field(b'Layout') + ints(len(requirements),*range(len(requirements))) + field(ints(0,0,1)+preset)
-args.output.write_bytes(UUID('9faadff3-e51a-4a8b-b4a3-d209a36ab301').bytes_le+ints(2,1)+required+ints(1)+dataset)
+def dataset(guid, label, data, dependencies=()):
+    return guid + field(label) + ints(len(dependencies), *dependencies) + field(data)
+
+datasets = [dataset(layout, b'Layout', ints(0, 0, 1) + preset, range(len(requirements)))]
+if args.fresh_install:
+    # Columns UI stores the status bar as an int32 and the status pane as a bool.
+    misc = ints(0, 4, 0) + ints(1, 1) + b'\x00'
+    datasets.append(dataset(UUID('78aa8894-4b2c-477d-b233-e7a7a7663d24').bytes_le, b'Misc layout', misc))
+    datasets.append(dataset(UUID('2f802663-0bd1-4d3d-ae7e-0663007a9c2b').bytes_le, b'Toolbars', ints(0, 0)))
+
+args.output.write_bytes(UUID('9faadff3-e51a-4a8b-b4a3-d209a36ab301').bytes_le
+                        + ints(2, 1) + required + ints(len(datasets)) + b''.join(datasets))

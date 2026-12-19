@@ -24,6 +24,24 @@ void MilkDropRemote::place(HWND script, HWND receiver, Bounds bounds, bool visib
 
 void MilkDropRemote::open(HWND receiver)
 {
+    // MilkDrop 0.10.6-rc1 registers this checkbox with foobar2000.
+    static constexpr GUID remoteControl{
+        0x1de563e8, 0x3479, 0x4500, {0x8b, 0x98, 0x2f, 0x2e, 0x6d, 0xe8, 0x4f, 0x38}};
+    advconfig_entry_checkbox::ptr setting;
+    if (advconfig_entry::g_find_t(setting, remoteControl) && !setting->get_state())
+        setting->set_state(true);
+
+    // Let MilkDrop start in the bundled preset folder on a new profile.
+    static constexpr GUID presetDirectory{
+        0xfa9e467b, 0xfe6d, 0x4d79, {0x83, 0x98, 0xcd, 0x3d, 0x8b, 0xf4, 0x7a, 0x63}};
+    advconfig_entry_string::ptr presetSetting;
+    if (advconfig_entry::g_find_t(presetSetting, presetDirectory)) {
+        pfc::string8 current;
+        presetSetting->get_state(current);
+        if (current.is_empty())
+            presetSetting->set_state("%fb2k_profile_path%\\milkdrop2\\presets\\HiFoo Smoke\\");
+    }
+
     if (!opening) {
         hook = SetWindowsHookExW(WH_CALLWNDPROC, cloakOnShow, nullptr, GetCurrentThreadId());
         if (hook) {
@@ -186,7 +204,12 @@ void MilkDropRemote::run(std::stop_token stop, uint32_t token, HWND receiver)
     const auto raw = core_api::get_profile_path();
     filesystem::g_get_native_path(raw, nativePath);
     const pfc::stringcvt::string_wide_from_utf8 profile(nativePath.is_empty() ? raw : nativePath.c_str());
-    const auto directory = std::filesystem::path(profile.get_ptr()) / L"hifoo-ultrawide";
+    const std::filesystem::path profileDirectory(profile.get_ptr());
+    const auto directory = profileDirectory / L"hifoo-ultrawide";
+    const auto smokePreset = profileDirectory / L"milkdrop2" / L"presets" / L"HiFoo Smoke" / L"Smoke 1998.milk";
+    std::error_code presetError;
+    const auto startupPreset = std::filesystem::is_regular_file(smokePreset, presetError)
+        ? smokePreset.wstring() : std::wstring(L"Smoke 1998.milk");
     const auto stem = L"milkdrop-" + std::to_wstring(token);
     std::string lastState;
     const auto publish = [&](const std::string& value) {
@@ -239,7 +262,7 @@ void MilkDropRemote::run(std::stop_token stop, uint32_t token, HWND receiver)
                 const auto target = L"BOUNDS=" + std::to_wstring(bounds.x) + L"," + std::to_wstring(bounds.y) +
                     L"," + std::to_wstring(bounds.width) + L"," + std::to_wstring(bounds.height);
                 if (target != lastBounds && pipe.send(target)) lastBounds = target;
-                if (initial && bounds.width && pipe.send(L"PRESET=Smoke 1998.milk")) initial = false;
+                if (initial && bounds.width && pipe.send(L"PRESET=" + startupPreset)) initial = false;
                 if (now >= nextPoll) {
                     pipe.send(L"STATE");
                     nextPoll = now + 750ms;

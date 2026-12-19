@@ -194,18 +194,52 @@ private:
         RECT outer{}, inner{};
         POINT rootOrigin{}, hostOrigin{};
         if (!GetClientRect(window, &outer) || !GetClientRect(host, &inner) ||
-            (outer.right == inner.right && outer.bottom == inner.bottom) ||
             !ClientToScreen(window, &rootOrigin) || !ClientToScreen(host, &hostOrigin) ||
             rootOrigin.x != hostOrigin.x || rootOrigin.y != hostOrigin.y) return;
         for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
             if (child == host || !IsWindowVisible(child)) continue;
+            RECT childBounds{};
+            if (GetWindowRect(child, &childBounds) && IsRectEmpty(&childBounds)) continue;
             wchar_t name[80]{};
             GetClassNameW(child, name, std::size(name));
             const std::wstring_view className(name);
             if (className == L"ReBarWindow32" || className == L"msctls_statusbar32" ||
                 className.starts_with(L"columns_ui_status_pane")) return;
         }
-        SetWindowPos(host, nullptr, 0, 0, outer.right, outer.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (outer.right != inner.right || outer.bottom != inner.bottom)
+            SetWindowPos(host, nullptr, 0, 0, outer.right, outer.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+        fitScriptContainer();
+    }
+
+    void fitScriptContainer()
+    {
+        const HWND container = GetParent(scriptPanel);
+        const HWND splitter = GetParent(container);
+        if (!container || !splitter) return;
+
+        constexpr std::array<std::wstring_view, 4> meterTitles{
+            L"HiFoo spectrum", L"HiFoo spectrogram", L"HiFoo peak", L"HiFoo stereo meter"};
+        unsigned meters = 0;
+        for (HWND child = GetWindow(splitter, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+            if (child == container) continue;
+            wchar_t title[48]{};
+            GetWindowTextW(child, title, std::size(title));
+            const auto meter = std::find(meterTitles.begin(), meterTitles.end(), std::wstring_view(title));
+            RECT bounds{};
+            if (meter == meterTitles.end() || !GetWindowRect(child, &bounds) ||
+                (IsWindowVisible(child) && !IsRectEmpty(&bounds))) return;
+            meters |= 1u << (meter - meterTitles.begin());
+        }
+        if (meters != (1u << meterTitles.size()) - 1) return;
+
+        RECT area{}, current{};
+        POINT origin{};
+        if (!GetClientRect(splitter, &area) || !GetClientRect(container, &current) ||
+            !ClientToScreen(container, &origin) || !ScreenToClient(splitter, &origin) ||
+            origin.x || origin.y || area.right != current.right || area.bottom <= current.bottom) return;
+
+        // The four empty meter slots still reserve divider pixels after reparenting.
+        SetWindowPos(container, nullptr, 0, 0, area.right, area.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
